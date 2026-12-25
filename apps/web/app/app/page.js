@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { api, getUser } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { PageHead, Stat, Badge, Empty, useToast } from '@/components/ui';
+import { alertText } from '@/lib/alerts';
 
 export default function DashboardPage() {
-  const { t, money, fmt, date } = useT();
+  const { t, lang, money, fmt, date } = useT();
   const toast = useToast();
   const [d, setD] = useState(null);
   const [me, setMe] = useState(null);
@@ -69,7 +70,7 @@ export default function DashboardPage() {
           {!d.alerts.length ? <Empty text={t('noAlerts')} /> : d.alerts.slice(0, 10).map((a, i) => (
             <div key={i} className={`alert ${a.level || 'medium'}`}>
               <span>{a.level === 'high' ? '🔴' : '🟡'}</span>
-              <div>{a.text}{a.batch_name ? <b> · {a.batch_name}</b> : ''}</div>
+              <div>{alertText(a, t, fmt, date, lang)}{a.batch_name ? <b> · {a.batch_name}</b> : ''}</div>
             </div>
           ))}
         </div>

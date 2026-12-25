@@ -50,7 +50,7 @@ const en = {
   milk: 'Milk', egg: 'Eggs', harvest: 'Harvest', honey: 'Honey', cocoon: 'Cocoon', mortality: 'Death', vaccine: 'Vaccine',
   medicine: 'Medicine', weight: 'Weight', feed: 'Feed', irrigation: 'Irrigation', fertilizer: 'Fertilizer',
   waterTest: 'Water test', sampling: 'Sampling', insemination: 'Insemination', calving: 'Calving', sowing: 'Sowing',
-  other: 'Other', qty: 'Quantity', unit: 'Unit', value: 'Value', withdrawalDays: 'Withdrawal days (waiting days)',
+  other: 'Other', due_collection: 'Due collection', service: 'Service', qty: 'Quantity', unit: 'Unit', value: 'Value', withdrawalDays: 'Withdrawal days (waiting days)',
   eventType: 'Entry type', stockItem: 'Stock item (auto stock use)', addEventBtn: 'Add entry', cost: 'Cost',
   // stock
   addItem: 'Add stock item', itemName: 'Item name', reorder: 'Low stock level', stockQty: 'In stock', avgCost: 'Average cost',
@@ -139,7 +139,7 @@ const bn = {
   milk: 'দুধ', egg: 'ডিম', harvest: 'ফসল তোলা', honey: 'মধু', cocoon: 'গুটি', mortality: 'মৃত্যু', vaccine: 'টিকা',
   medicine: 'ওষুধ', weight: 'ওজন', feed: 'খাবার', irrigation: 'সেচ', fertilizer: 'সার',
   waterTest: 'পানির পরীক্ষা', sampling: 'স্যাম্পলিং', insemination: 'প্রজনন', calving: 'প্রসব', sowing: 'রোপণ',
-  other: 'অন্যান্য', qty: 'পরিমাণ', unit: 'একক', value: 'মূল্য', withdrawalDays: 'অপেক্ষাকাল (দিন)',
+  other: 'অন্যান্য', due_collection: 'বাকি আদায়', service: 'সার্ভিস', qty: 'পরিমাণ', unit: 'একক', value: 'মূল্য', withdrawalDays: 'অপেক্ষাকাল (দিন)',
   eventType: 'এন্ট্রির ধরন', stockItem: 'স্টক আইটেম (স্টক কমবে)', addEventBtn: 'এন্ট্রি যোগ করুন', cost: 'খরচ',
   addItem: 'স্টক আইটেম যোগ করুন', itemName: 'আইটেমের নাম', reorder: 'কম স্টকের সীমা', stockQty: 'মজুদ', avgCost: 'গড় দাম',
   stockValue: 'স্টকের মূল্য', low: 'কম', purchase: 'কেনা', use: 'ব্যবহার', wastage: 'নষ্ট', adjustment: 'সমন্বয়',

@@ -18,7 +18,7 @@ export function batchAlerts(tenantId, batch) {
   const deathPct = start > 0 ? round2((num(deaths) / start) * 100) : 0;
   const threshold = num(setting(tenantId, 'alert_deaths_percent', '5'), 5);
   if (start > 0 && deathPct > threshold) {
-    alerts.push({ level: 'high', type: 'mortality', text: `Mortality is ${deathPct}% of opening count (limit ${threshold}%)` });
+    alerts.push({ level: 'high', type: 'mortality', text: `Mortality is ${deathPct}% of opening count (limit ${threshold}%)`, data: { pct: deathPct, limit: threshold } });
   }
   // Production drop: last 3 days average vs previous 7 days average for milk/egg
   for (const kind of ['milk', 'egg']) {
@@ -31,14 +31,14 @@ export function batchAlerts(tenantId, batch) {
     const older = days.slice(3).reduce((a, b) => a + num(b), 0) / 7;
     const limit = num(setting(tenantId, kind === 'milk' ? 'alert_milk_drop_percent' : 'alert_egg_drop_percent', '20'), 20);
     if (older > 0 && recent < older * (1 - limit / 100)) {
-      alerts.push({ level: 'medium', type: `${kind}_drop`, text: `${kind === 'milk' ? 'Milk' : 'Egg'} output fell ${round2((1 - recent / older) * 100)}% versus last week` });
+      alerts.push({ level: 'medium', type: `${kind}_drop`, text: `${kind === 'milk' ? 'Milk' : 'Egg'} output fell ${round2((1 - recent / older) * 100)}% versus last week`, data: { pct: round2((1 - recent / older) * 100) } });
     }
   }
   const w = get(
     `SELECT MAX(date(date, '+' || withdrawal_days || ' days')) AS until FROM events
       WHERE tenant_id = ? AND batch_id = ? AND type IN ('medicine','vaccine','pesticide') AND withdrawal_days > 0`, tenantId, batch.id);
   if (w?.until && w.until >= dhakaDate()) {
-    alerts.push({ level: 'high', type: 'withdrawal', text: `Withdrawal period active until ${w.until}. Sales are blocked.` });
+    alerts.push({ level: 'high', type: 'withdrawal', text: `Withdrawal period active until ${w.until}. Sales are blocked.`, data: { until: w.until } });
   }
   return alerts;
 }

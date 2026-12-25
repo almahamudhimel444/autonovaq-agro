@@ -15,9 +15,9 @@ dash.get('/dashboard', (c) => {
   const batches = all("SELECT b.*, f.name AS farm_name FROM batches b JOIN farms f ON f.id = b.farm_id WHERE b.tenant_id = ? AND b.status = 'active'", u.tenantId);
   const alerts = [];
   for (const b of batches) for (const a of batchAlerts(u.tenantId, b)) alerts.push({ ...a, batch_id: b.id, batch_name: b.name });
-  for (const s of stockBalances(u.tenantId)) if (s.low) alerts.push({ level: 'medium', type: 'low_stock', text: `Low stock: ${s.name} (${s.qty} ${s.unit})` });
+  for (const s of stockBalances(u.tenantId)) if (s.low) alerts.push({ level: 'medium', type: 'low_stock', text: `Low stock: ${s.name} (${s.qty} ${s.unit})`, data: { item: s.name, qty: s.qty, unit: s.unit } });
   const overdue = all("SELECT * FROM tasks WHERE tenant_id = ? AND status = 'pending' AND due_date < ?", u.tenantId, today);
-  for (const t of overdue) alerts.push({ level: 'medium', type: 'overdue_task', text: `Overdue task: ${t.title} (${t.due_date})` });
+  for (const t of overdue) alerts.push({ level: 'medium', type: 'overdue_task', text: `Overdue task: ${t.title} (${t.due_date})`, data: { title: t.title, due_date: t.due_date } });
   const todayTasks = all(
     `SELECT t.*, b.name AS batch_name FROM tasks t LEFT JOIN batches b ON b.id = t.batch_id
       WHERE t.tenant_id = ? AND t.status = 'pending' AND t.due_date <= ? ORDER BY t.due_date, t.id`, u.tenantId, today);
@@ -52,16 +52,16 @@ dash.get('/alerts', (c) => {
   for (const b of all("SELECT b.*, f.name AS farm_name FROM batches b JOIN farms f ON f.id = b.farm_id WHERE b.tenant_id = ? AND b.status = 'active'", u.tenantId)) {
     for (const a of batchAlerts(u.tenantId, b)) alerts.push({ ...a, batch_id: b.id, batch_name: b.name });
   }
-  for (const s of stockBalances(u.tenantId)) if (s.low) alerts.push({ level: 'medium', type: 'low_stock', text: `Low stock: ${s.name} (${s.qty} ${s.unit})` });
+  for (const s of stockBalances(u.tenantId)) if (s.low) alerts.push({ level: 'medium', type: 'low_stock', text: `Low stock: ${s.name} (${s.qty} ${s.unit})`, data: { item: s.name, qty: s.qty, unit: s.unit } });
   for (const t of all("SELECT * FROM tasks WHERE tenant_id = ? AND status = 'pending' AND due_date < ?", u.tenantId, dhakaDate())) {
-    alerts.push({ level: 'medium', type: 'overdue_task', text: `Overdue task: ${t.title} (${t.due_date})`, task_id: t.id });
+    alerts.push({ level: 'medium', type: 'overdue_task', text: `Overdue task: ${t.title} (${t.due_date})`, data: { title: t.title, due_date: t.due_date }, task_id: t.id });
   }
   const expiryDays = 30;
   const soon = new Date(Date.now() + expiryDays * 86400000).toISOString().slice(0, 10);
   for (const m of all(
     `SELECT m.*, i.name AS item_name FROM stock_movements m JOIN stock_items i ON i.id = m.item_id
       WHERE m.tenant_id = ? AND m.expiry_date IS NOT NULL AND m.expiry_date <= ? ORDER BY m.expiry_date`, u.tenantId, soon)) {
-    alerts.push({ level: 'high', type: 'expiry', text: `Expiring: ${m.item_name} on ${m.expiry_date}` });
+    alerts.push({ level: 'high', type: 'expiry', text: `Expiring: ${m.item_name} on ${m.expiry_date}`, data: { item: m.item_name, date: m.expiry_date } });
   }
   return c.json(alerts);
 });

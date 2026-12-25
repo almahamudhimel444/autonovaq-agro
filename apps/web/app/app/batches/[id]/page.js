@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { PageHead, Modal, Field, Badge, Empty, Stat, useToast } from '@/components/ui';
+import { alertText } from '@/lib/alerts';
 
 const EVENT_TYPES = ['feed', 'mortality', 'vaccine', 'medicine', 'weight', 'egg', 'milk', 'harvest', 'honey', 'cocoon', 'irrigation', 'fertilizer', 'sowing', 'water_test', 'sampling', 'insemination', 'calving', 'other'];
 const STOCK_USE = ['feed', 'fertilizer', 'medicine', 'vaccine', 'irrigation', 'harvest'];
@@ -108,7 +109,7 @@ export default function BatchDetailPage() {
       )}
 
       {alerts.map((a, i) => (
-        <div key={i} className={`alert ${a.level}`}><span>{a.level === 'high' ? '🔴' : '🟡'}</span><b>{a.text}</b></div>
+        <div key={i} className={`alert ${a.level}`}><span>{a.level === 'high' ? '🔴' : '🟡'}</span><b>{alertText(a, t, fmt, date, lang)}</b></div>
       ))}
 
       <div className="pill-tabs">
