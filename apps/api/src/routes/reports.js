@@ -30,7 +30,7 @@ reports.get('/reports/pl', moneyOnly, (c) => {
   const batches = all('SELECT b.*, f.name AS farm_name FROM batches b JOIN farms f ON f.id = b.farm_id WHERE b.tenant_id = ? ORDER BY b.id DESC', u.tenantId);
   const rows = batches.map((b) => {
     const salesQ = get(
-      `SELECT COALESCE(SUM(total),0) AS v FROM sales WHERE tenant_id = ? AND batch_id = ? ${from ? 'AND date >= ?' : ''} ${to ? 'AND date <= ?' : ''}`,
+      `SELECT COALESCE(SUM(total),0) AS v FROM sales WHERE tenant_id = ? AND batch_id = ? AND deleted_at IS NULL ${from ? 'AND date >= ?' : ''} ${to ? 'AND date <= ?' : ''}`,
       ...[u.tenantId, b.id, ...(from ? [from] : []), ...(to ? [to] : [])]);
     const expQ = get(
       `SELECT COALESCE(SUM(amount),0) AS v FROM transactions WHERE tenant_id = ? AND batch_id = ? AND type = 'expense' ${from ? 'AND date >= ?' : ''} ${to ? 'AND date <= ?' : ''}`,
@@ -56,12 +56,19 @@ reports.get('/reports/pl', moneyOnly, (c) => {
     farms[r.farm].expense = round2(farms[r.farm].expense + r.expense);
     farms[r.farm].profit = round2(farms[r.farm].profit + r.profit);
   }
-  const shared = get(
+  const sharedRow = get(
     `SELECT COALESCE(SUM(CASE WHEN type='expense' THEN amount ELSE 0 END),0) AS exp,
             COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE 0 END),0) AS inc
        FROM transactions WHERE tenant_id = ? AND batch_id IS NULL ${from ? 'AND date >= ?' : ''} ${to ? 'AND date <= ?' : ''}`,
     ...[u.tenantId, ...(from ? [from] : []), ...(to ? [to] : [])]);
-  return c.json({ batches: rows, farms: Object.values(farms), shared: { income: round2(shared.inc), expense: round2(shared.exp) } });
+  const shared = { income: round2(sharedRow.inc), expense: round2(sharedRow.exp) };
+  shared.profit = round2(shared.income - shared.expense);
+  // Overall totals INCLUDE shared / general farm costs, so the totals match the rows below.
+  const totals = rows.reduce((t, r) => ({ income: round2(t.income + r.income), expense: round2(t.expense + r.expense), profit: round2(t.profit + r.profit) }), { income: 0, expense: 0, profit: 0 });
+  totals.income = round2(totals.income + shared.income);
+  totals.expense = round2(totals.expense + shared.expense);
+  totals.profit = round2(totals.income - totals.expense);
+  return c.json({ batches: rows, farms: Object.values(farms), shared, totals });
 });
 
 // Cash flow by month
@@ -70,36 +77,45 @@ reports.get('/reports/cashflow', moneyOnly, (c) => {
   const rows = all(
     `SELECT substr(date,1,7) AS month,
             COALESCE(SUM(CASE WHEN type IN ('income','loan_received','dadon_received','capital') THEN amount ELSE 0 END),0) AS inflow,
-            COALESCE(SUM(CASE WHEN type IN ('expense','loan_repayment','dadon_return') THEN amount ELSE 0 END),0) AS outflow
+            COALESCE(SUM(CASE WHEN type IN ('expense','stock_purchase','loan_repayment','dadon_return') THEN amount ELSE 0 END),0) AS outflow
        FROM transactions WHERE tenant_id = ? GROUP BY substr(date,1,7) ORDER BY month DESC LIMIT 24`, u.tenantId);
   return c.json(rows.map((r) => ({ ...r, inflow: round2(r.inflow), outflow: round2(r.outflow), net: round2(r.inflow - r.outflow) })));
 });
 
 // Due aging by party
+// Due aging: each live unpaid sale is aged from its own date (the due date) to today (Asia/Dhaka).
+// The buckets always add up to the party balance. Negative balance (we owe the party) sits in `current` and is flagged payable.
 reports.get('/reports/due-aging', moneyOnly, (c) => {
   const u = c.get('user');
+  const today = dhakaDate();
   const rows = [];
-  for (const p of all('SELECT * FROM parties WHERE tenant_id = ?', u.tenantId)) {
+  for (const p of all('SELECT * FROM parties WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY id', u.tenantId)) {
     const bal = partyBalance(u.tenantId, p.id);
     if (Math.abs(bal) < 0.01) continue;
-    const unpaid = all(
-      `SELECT s.*, CAST(julianday('now') - julianday(s.date) AS INTEGER) AS age_days
-         FROM sales s WHERE s.tenant_id = ? AND s.party_id = ? AND s.total > s.paid ORDER BY s.date`, u.tenantId, p.id);
-    let aging = { current: bal, d30: 0, d60: 0, d90: 0 };
-    if (unpaid.length) {
-      aging = { current: 0, d30: 0, d60: 0, d90: 0 };
+    const aging = { current: 0, d30: 0, d60: 0, d90: 0 };
+    const payable = bal < 0;
+    if (payable) {
+      aging.current = bal;
+    } else {
+      const unpaid = all(
+        `SELECT s.*, CAST(julianday(?) - julianday(s.date) AS INTEGER) AS age_days
+           FROM sales s WHERE s.tenant_id = ? AND s.party_id = ? AND s.deleted_at IS NULL AND s.total > s.paid ORDER BY s.date`, today, u.tenantId, p.id);
       let left = bal;
       for (const s of unpaid) {
-        const due = num(s.total) - num(s.paid);
-        const take = Math.min(Math.max(0, left), due);
-        if (s.age_days <= 30) aging.current = round2(aging.current + take);
-        else if (s.age_days <= 60) aging.d30 = round2(aging.d30 + take);
-        else if (s.age_days <= 90) aging.d60 = round2(aging.d60 + take);
+        if (left <= 0.001) break;
+        const due = round2(num(s.total) - num(s.paid));
+        const take = round2(Math.min(left, due));
+        const age = Math.max(0, num(s.age_days));
+        if (age <= 30) aging.current = round2(aging.current + take);
+        else if (age <= 60) aging.d30 = round2(aging.d30 + take);
+        else if (age <= 90) aging.d60 = round2(aging.d60 + take);
         else aging.d90 = round2(aging.d90 + take);
-        left -= take;
+        left = round2(left - take);
       }
+      // Any remaining part (opening balance, unlinked payments) is the current bucket.
+      if (left > 0.001) aging.current = round2(aging.current + left);
     }
-    rows.push({ party_id: p.id, party: p.name, type: p.type, balance: bal, ...aging });
+    rows.push({ party_id: p.id, party: p.name, type: p.type, balance: bal, payable, ...aging });
   }
   return c.json(rows);
 });
@@ -156,9 +172,10 @@ reports.get('/reports/monthly', moneyOnly, (c) => {
   const month = c.req.query('month') || dhakaMonth();
   const income = get("SELECT COALESCE(SUM(amount),0) AS v FROM transactions WHERE tenant_id = ? AND type='income' AND date LIKE ?", u.tenantId, `${month}%`).v;
   const expense = get("SELECT COALESCE(SUM(amount),0) AS v FROM transactions WHERE tenant_id = ? AND type='expense' AND date LIKE ?", u.tenantId, `${month}%`).v;
-  const sales = get("SELECT COALESCE(SUM(total),0) AS v, COALESCE(SUM(paid),0) AS p FROM sales WHERE tenant_id = ? AND date LIKE ?", u.tenantId, `${month}%`);
+  const sales = get("SELECT COALESCE(SUM(total),0) AS v, COALESCE(SUM(paid),0) AS p FROM sales WHERE tenant_id = ? AND deleted_at IS NULL AND date LIKE ?", u.tenantId, `${month}%`);
+  const stockBuy = get("SELECT COALESCE(SUM(amount),0) AS v FROM transactions WHERE tenant_id = ? AND type='stock_purchase' AND date LIKE ?", u.tenantId, `${month}%`).v;
   const byCategory = all("SELECT category, type, ROUND(SUM(amount),2) AS amount FROM transactions WHERE tenant_id = ? AND date LIKE ? GROUP BY category, type ORDER BY amount DESC", u.tenantId, `${month}%`);
-  return c.json({ month, income: round2(income), expense: round2(expense), profit: round2(num(income) - num(expense)), sales: round2(sales.v), collected: round2(sales.p), balances: accountBalances(u.tenantId), byCategory });
+  return c.json({ month, income: round2(income), expense: round2(expense), profit: round2(num(income) - num(expense)), stockPurchase: round2(stockBuy), sales: round2(sales.v), collected: round2(sales.p), balances: accountBalances(u.tenantId), byCategory });
 });
 
 // CSV export of a report type
@@ -170,7 +187,7 @@ reports.get('/reports/export', moneyOnly, (c) => {
   if (type === 'pl') {
     data = all(
       `SELECT b.id AS batch_id, b.name AS batch, b.kind, f.name AS farm, b.status,
-              ROUND(COALESCE((SELECT SUM(total) FROM sales s WHERE s.batch_id = b.id),0),2) AS sales,
+              ROUND(COALESCE((SELECT SUM(total) FROM sales s WHERE s.batch_id = b.id AND s.deleted_at IS NULL),0),2) AS sales,
               ROUND(COALESCE((SELECT SUM(amount) FROM transactions t WHERE t.batch_id = b.id AND t.type='expense'),0),2) AS expense
          FROM batches b JOIN farms f ON f.id = b.farm_id WHERE b.tenant_id = ?`, u.tenantId);
     cols = ['batch_id', 'batch', 'kind', 'farm', 'status', 'sales', 'expense'];

@@ -48,17 +48,22 @@ Copy `.env.example` values as needed. Defaults work for localhost without a `.en
 - **Batches:** crop, poultry, fish, hatchery, livestock, bee, silk. Planned / active / closed. A closed batch changes only through an approval correction. Batch P&L = sales + other income + home-use value − expenses − opening value.
 - **Daily entries:** feed, mortality, vaccine, medicine, weight (FCR), eggs, milk, harvest, honey, cocoon, irrigation, fertilizer, sowing, water test, sampling, insemination, calving. Feed, fertilizer, medicine and harvest entries move stock automatically. Cost entries post an expense. Deaths above the tenant limit go to the approval inbox.
 - **Withdrawal period:** medicine, vaccine and pesticide entries carry waiting days; a sale inside the period is blocked unless an owner or authorised user overrides with a reason.
-- **Stock:** stock is always derived from movements (purchase, production, use, sale, wastage, adjustment, transfer). Purchases post a money expense. Home use and gifts are recorded. Internal transfer (own produce to feed, dung to a plot, chicks to grow-out). Low-stock and expiry alerts.
+- **Stock:** stock is always derived from movements (purchase, production, use, sale, wastage, adjustment, transfer). A purchase adds stock and reduces cash (`stock_purchase`, not a profit & loss expense); usage is the batch expense and is valued at qty × average purchase cost, where average = total purchase cost ÷ total purchased quantity. Home use and gifts are recorded. Internal transfer (own produce to feed, dung to a plot, chicks to grow-out). Low stock only when `reorder_level > 0` and qty ≤ threshold; expiry alerts.
 - **Accounts:** cash, bank, bKash, Nagad, Rocket balances; income, expense, transfer, capital, loan, instalment, দাদন and reversal lines. Money entries are never deleted — a reversal is a visible corrective line.
 - **Sales:** invoice, partial payment, due collection, discount, commission, transport and toll as separate lines. Credit above a party limit goes to approvals.
 - **Parties:** buyers, suppliers, আড়তদার, lenders, partners, workers. One ledger per party with running balance.
 - **Loans and দাদন:** principal is not income or expense; interest is expense. দাদন is a liability, reduced by money return or produce delivery.
 - **Tasks / Today:** vaccine, medicine, irrigation, harvest, calving, instalment and due collection tasks; recurring daily / weekly / monthly; overdue alerts.
-- **Approvals:** one inbox for expenses above the limit, credit sales above a party limit, deaths above the count limit, batch closing, corrections. Superadmin has a separate subscription payment inbox.
+- **Approvals:** one inbox for expenses above the limit, credit sales above a party limit, deaths above the count limit, batch closing, corrections. Pending approvals are NOT in the books; approving posts the entry exactly once, rejecting posts nothing. Superadmin has a separate subscription payment inbox.
 - **Notices:** by audience; read status.
-- **Machinery, photos/documents, audit log, login history, settings** (alert thresholds, approval limits, units, financial year, language).
+- **Machinery:** purchase, repair, fuel, service and usage logs (a cost log posts one expense; usage adds running hours), service reminders, delete.
+- **Notices:** editable and deletable, by audience, read status.
+- **Photos/documents, audit log (readable sentences, Dhaka time), login history, settings** (alert thresholds, approval limits, units, financial year, language; saving never flips language).
 - **Reports:** batch and farm P&L, monthly summary, cash flow, due aging, stock, mortality & FCR, production, custom report builder with CSV export, plus CSV export for main reports.
 - **Roles:** owner, manager, accountant, worker. Money data is hidden from roles without money permission. Worker portal: dashboard, Today, batches (read + entries), stock view, notices.
+
+## Fix log
+See [`docs/FIXES.md`](./docs/FIXES.md) for the two-pass bug hunt fixes (timezone, receivables, stock average cost, negative validation, approvals, feed double-counting, language purity, loading states, reports, search/filter, layout).
 
 ## Out of scope (as per brief)
 - Snakes and other wildlife (licence needed under the Wildlife Act 2026).

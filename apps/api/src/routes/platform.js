@@ -32,7 +32,7 @@ platform.get('/overview', (c) => {
     users: get('SELECT COUNT(*) AS n FROM users WHERE role != ?', 'superadmin').n,
     farms: get('SELECT COUNT(*) AS n FROM farms').n,
     batches: get('SELECT COUNT(*) AS n FROM batches').n,
-    pendingPayments: get("SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'pending'").n,
+    pendingPayments: get("SELECT COUNT(*) AS n FROM subscriptions WHERE status = 'pending' AND amount > 0").n,
     revenue: get("SELECT COALESCE(SUM(amount),0) AS v FROM subscriptions WHERE status = 'verified'").v,
   };
   const list = tenants.map((t) => ({
@@ -43,7 +43,7 @@ platform.get('/overview', (c) => {
   }));
   const payments = all(
     `SELECT s.*, t.name AS tenant_name FROM subscriptions s JOIN tenants t ON t.id = s.tenant_id
-      ORDER BY CASE s.status WHEN 'pending' THEN 0 ELSE 1 END, s.id DESC LIMIT 100`);
+      WHERE s.amount > 0 ORDER BY CASE s.status WHEN 'pending' THEN 0 ELSE 1 END, s.id DESC LIMIT 100`);
   const activity = all(
     `SELECT a.*, t.name AS tenant_name, u.name AS user_name FROM audit_logs a LEFT JOIN tenants t ON t.id = a.tenant_id
       LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 60`);
@@ -83,7 +83,7 @@ platform.post('/tenants/:id/plan', async (c) => {
 platform.post('/payments/:id/decide', async (c) => {
   const u = c.get('user');
   const id = Number(c.req.param('id'));
-  const pay = get("SELECT * FROM subscriptions WHERE id = ? AND status = 'pending'", id);
+  const pay = get("SELECT * FROM subscriptions WHERE id = ? AND status = 'pending' AND amount > 0", id);
   if (!pay) return c.json({ error: 'Payment not found or already decided' }, 404);
   const b = await c.req.json();
   if (b.decision !== 'verified') {
@@ -134,8 +134,10 @@ billing.post('/billing/pay', async (c) => {
   if (!plan || plan.price <= 0) return c.json({ error: 'Choose a paid plan' }, 400);
   if (!b.trx_id) return c.json({ error: 'Transaction ID is required' }, 400);
   const months = Math.max(1, Math.round(num(b.months, 1)));
+  const amount = plan.price * months;
+  if (!(amount > 0)) return c.json({ error: 'Payment amount must be more than 0' }, 400);
   const r = run('INSERT INTO subscriptions (tenant_id, plan, months, amount, method, trx_id, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    u.tenantId, b.plan, months, plan.price * months, ['bkash', 'nagad', 'bank'].includes(b.method) ? b.method : 'bkash', b.trx_id, 'pending', nowIso());
+    u.tenantId, b.plan, months, amount, ['bkash', 'nagad', 'bank'].includes(b.method) ? b.method : 'bkash', b.trx_id, 'pending', nowIso());
   return c.json({ ...get('SELECT * FROM subscriptions WHERE id = ?', r.id), message: 'Pending verification' }, 201);
 });
 

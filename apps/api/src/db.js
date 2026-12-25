@@ -16,6 +16,19 @@ raw.exec('PRAGMA journal_mode = WAL;');
 raw.exec('PRAGMA foreign_keys = ON;');
 raw.exec(readFileSync(resolve(__dirname, 'schema.sql'), 'utf8'));
 
+// Add columns that older databases do not have yet. Safe to run on every start.
+function ensureColumn(table, column, definition) {
+  const cols = raw.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    raw.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+ensureColumn('parties', 'deleted_at', 'TEXT');
+ensureColumn('stock_items', 'deleted_at', 'TEXT');
+ensureColumn('sales', 'deleted_at', 'TEXT');
+ensureColumn('machinery', 'deleted_at', 'TEXT');
+ensureColumn('notices', 'deleted_at', 'TEXT');
+
 function clean(params) {
   return params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p));
 }

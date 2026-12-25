@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, getToken, getUser, clearSession } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { PageHead, Modal, Stat, Badge, Empty, Field, useToast } from '@/components/ui';
+import { PageHead, Modal, Stat, Badge, Empty, Field, Loading, useToast } from '@/components/ui';
+import { auditLine } from '@/lib/audit';
 
 export default function SuperadminPage() {
-  const { t, money, fmt, date } = useT();
+  const { t, money, fmt, date, dateTime } = useT();
   const router = useRouter();
   const toast = useToast();
   const [data, setData] = useState(null);
@@ -26,20 +27,23 @@ export default function SuperadminPage() {
   }, [router]);
 
   async function decide(id, decision) {
-    try { await api(`/platform/payments/${id}/decide`, { method: 'POST', body: { decision } }); toast(t('save')); load(); } catch (e) { toast(e.message, true); }
+    try { await api(`/platform/payments/${id}/decide`, { method: 'POST', body: { decision } }); toast(t('saved')); load(); } catch (e) { toast(e.message, true); }
   }
   async function setStatus(id, status) {
-    try { await api(`/platform/tenants/${id}/status`, { method: 'POST', body: { status } }); toast(t('save')); load(); } catch (e) { toast(e.message, true); }
+    try { await api(`/platform/tenants/${id}/status`, { method: 'POST', body: { status } }); toast(t('saved')); load(); } catch (e) { toast(e.message, true); }
   }
   async function changePlan(id, plan) {
-    try { await api(`/platform/tenants/${id}/plan`, { method: 'POST', body: { plan, months: 1 } }); toast(t('save')); load(); } catch (e) { toast(e.message, true); }
+    try { await api(`/platform/tenants/${id}/plan`, { method: 'POST', body: { plan, months: 1 } }); toast(t('saved')); load(); } catch (e) { toast(e.message, true); }
   }
   async function resetPwd() {
-    try { await api(`/platform/tenants/${pwdFor.id}/owner-password`, { method: 'POST', body: { password: pwd } }); toast(t('save')); setPwdFor(null); setPwd(''); } catch (e) { toast(e.message, true); }
+    if (String(pwd).length < 6) { toast(t('passwordReset') + ' ⚠ (min 6)', true); return; }
+    try { await api(`/platform/tenants/${pwdFor.id}/owner-password`, { method: 'POST', body: { password: pwd } }); toast(t('saved')); setPwdFor(null); setPwd(''); } catch (e) { toast(e.message, true); }
   }
   function logout() { clearSession(); router.replace('/login'); }
+  const planNames = { trial: t('planTrial'), basic: t('planBasic'), standard: t('planStandard'), pro: t('planPro') };
+  const lbl = (x) => { if (!x) return '—'; const v = t(x); return v === x ? String(x).replace(/_/g, ' ') : v; };
 
-  if (!data) return <div className="content" style={{ margin: '0 auto' }}><div className="empty">{t('loading')}</div></div>;
+  if (!data) return <div style={{ maxWidth: 1240, margin: '0 auto', padding: 20 }}><Loading text={t('loading')} /></div>;
   const s = data.stats;
   return (
     <div style={{ maxWidth: 1240, margin: '0 auto', padding: 20 }}>
@@ -64,7 +68,7 @@ export default function SuperadminPage() {
               {data.tenants.map((tn) => (
                 <tr key={tn.id}>
                   <td><b>{tn.name}</b><div className="muted small">{tn.email} · {tn.phone || '—'}</div></td>
-                  <td><Badge status={tn.plan}>{tn.plan}</Badge></td>
+                  <td><Badge status={tn.plan}>{planNames[tn.plan] || lbl(tn.plan)}</Badge></td>
                   <td><Badge status={tn.status}>{t(tn.status) || tn.status}</Badge></td>
                   <td className="mono">{date(tn.trial_ends_at)}</td>
                   <td className="num">{fmt(tn.users)}</td>
@@ -75,7 +79,7 @@ export default function SuperadminPage() {
                         ? <button className="btn small danger" onClick={() => setStatus(tn.id, 'suspended')}>{t('suspend')}</button>
                         : <button className="btn small approve" onClick={() => setStatus(tn.id, 'active')}>{t('activate')}</button>}
                       <select style={{ width: 'auto', minHeight: 34, padding: '5px 8px' }} value={tn.plan} onChange={(e) => changePlan(tn.id, e.target.value)}>
-                        {Object.keys(data.plans).map((p) => <option key={p} value={p}>{p}</option>)}
+                        {Object.keys(data.plans).map((p) => <option key={p} value={p}>{planNames[p] || lbl(p)}</option>)}
                       </select>
                       <button className="btn small" onClick={() => { setPwdFor(tn); setPwd(''); }}>{t('resetPassword')}</button>
                     </div>
@@ -98,11 +102,11 @@ export default function SuperadminPage() {
                   <tr key={p.id}>
                     <td className="mono">{date(p.created_at?.slice(0, 10))}</td>
                     <td>{p.tenant_name}</td>
-                    <td>{p.plan} ({fmt(p.months)} {t('months')})</td>
+                    <td>{planNames[p.plan] || lbl(p.plan)} ({fmt(p.months)} {t('months')})</td>
                     <td className="num">{money(p.amount)}</td>
-                    <td>{p.method}</td>
+                    <td>{lbl(p.method)}</td>
                     <td className="mono">{p.trx_id}</td>
-                    <td><Badge status={p.status}>{p.status}</Badge></td>
+                    <td><Badge status={p.status}>{lbl(p.status)}</Badge></td>
                     <td>
                       {p.status === 'pending' && (
                         <div className="row">
@@ -126,15 +130,18 @@ export default function SuperadminPage() {
             <table>
               <thead><tr><th>{t('date')}</th><th>{t('tenants')}</th><th>{t('name')}</th><th>{t('actions')}</th><th>{t('details')}</th></tr></thead>
               <tbody>
-                {data.activity.map((a) => (
-                  <tr key={a.id}>
-                    <td className="mono small">{date(a.created_at?.replace('T', ' ').slice(0, 16))}</td>
-                    <td>{a.tenant_name || '—'}</td>
-                    <td>{a.user_name || '—'}</td>
-                    <td><b>{a.action}</b> {a.entity} #{a.entity_id || ''}</td>
-                    <td className="small muted" style={{ maxWidth: 340, overflowWrap: 'anywhere' }}>{a.detail}</td>
-                  </tr>
-                ))}
+                {data.activity.map((a) => {
+                  const line = auditLine(a, t, money, fmt);
+                  return (
+                    <tr key={a.id}>
+                      <td className="mono small">{dateTime(a.created_at)}</td>
+                      <td>{a.tenant_name || '—'}</td>
+                      <td>{a.user_name || '—'}</td>
+                      <td><b>{line.act}</b> {line.what}</td>
+                      <td className="small muted" style={{ maxWidth: 340, overflowWrap: 'anywhere' }}>{line.detail}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -148,7 +155,7 @@ export default function SuperadminPage() {
           footer={<><button className="btn" onClick={() => setPwdFor(null)}>{t('cancel')}</button><button className="btn primary" onClick={resetPwd}>{t('save')}</button></>}
         >
           <Field label={t('passwordReset')}>
-            <input type="text" value={pwd} onChange={(e) => setPwd(e.target.value)} placeholder="min 6 characters" />
+            <input type="password" value={pwd} onChange={(e) => setPwd(e.target.value)} placeholder={t('min6')} autoComplete="new-password" />
           </Field>
         </Modal>
       )}

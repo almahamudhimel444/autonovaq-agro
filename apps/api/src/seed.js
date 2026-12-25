@@ -120,14 +120,18 @@ const demo = tx(() => {
   tx(null, null, 'capital', 'capital', 'Opening bank balance', 'bank', 50000, day(-90));
 
   // ---- Poultry batch ----
+  // Stock purchase is an asset purchase (type stock_purchase): stock in, cash out, NOT a profit & loss expense.
   const feedBuy = mov(items['ব্রয়লার ফিড'], bBroiler.id, 'purchase', 2500, 62, 155000, day(-25), { party: pFeed.id, notes: 'প্রথম চালান' });
-  tx(bBroiler.id, f1.id, 'expense', 'stock_purchase', 'ব্রয়লার ফিড purchase', 'cash', 155000, day(-25), { party: pFeed.id, ref_type: 'stock_movement', ref_id: feedBuy, qty: 2500, unit: 'kg' });
-  mov(items['ব্রয়লার ফিড'], bBroiler.id, 'use', 1600, 62, 99200, day(-10), { notes: '২৫ দিনের খাবার' });
+  tx(bBroiler.id, f1.id, 'stock_purchase', 'stock_purchase', 'ব্রয়লার ফিড purchase', 'cash', 155000, day(-25), { party: pFeed.id, ref_type: 'stock_movement', ref_id: feedBuy, qty: 2500, unit: 'kg' });
+  // Consumption is the batch expense (1600 kg x 62 = 99,200).
+  const feedUse1 = mov(items['ব্রয়লার ফিড'], bBroiler.id, 'use', 1600, 62, 99200, day(-10), { notes: '২৫ দিনের খাবার' });
+  tx(bBroiler.id, f1.id, 'expense', 'feed', 'ব্রয়লার ফিড used', 'cash', 99200, day(-10), { ref_type: 'stock_movement', ref_id: feedUse1, qty: 1600, unit: 'kg', notes: '২৫ দিনের খাবার' });
   // Events: daily feed, mortality, weight, vaccine
   for (let i = 0; i < 10; i++) {
     const d = day(-i - 1);
+    // The bulk 1600 kg usage above covers this feed; item_id is empty so it is not expensed a second time.
     run(`INSERT INTO events (tenant_id, farm_id, batch_id, date, type, qty, unit, value, item_id, withdrawal_days, meta, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      tid, f1.id, bBroiler.id, d, 'feed', 150, 'kg', 0, items['ব্রয়লার ফিড'], 0, null, null, owner.id, now);
+      tid, f1.id, bBroiler.id, d, 'feed', 150, 'kg', 0, null, 0, null, null, owner.id, now);
   }
   run(`INSERT INTO events (tenant_id, farm_id, batch_id, date, type, qty, unit, value, withdrawal_days, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
     tid, f1.id, bBroiler.id, day(-20), 'mortality', 8, 'pcs', 0, 0, 'প্রথম সপ্তাহ', owner.id, now);
@@ -147,11 +151,11 @@ const demo = tx(() => {
 
   // ---- Fish batch ----
   const fry = mov(items['রুই পোনা'], bFish.id, 'purchase', 800, 8, 6400, day(-45), { party: pArot.id });
-  tx(bFish.id, f1.id, 'expense', 'stock_purchase', 'রুই পোনা purchase', 'bkash', 6400, day(-45), { party: pArot.id, ref_type: 'stock_movement', ref_id: fry, qty: 800, unit: 'pcs' });
-  mov(items['ব্রয়লার ফিড'], bFish.id, 'purchase', 600, 58, 34800, day(-30));
-  tx(bFish.id, f1.id, 'expense', 'stock_purchase', 'মাছের খাবার', 'cash', 34800, day(-30), { qty: 600, unit: 'kg' });
-  mov(items['ব্রয়লার ফিড'], bFish.id, 'use', 400, 58, 23200, day(-5));
-  tx(bFish.id, f1.id, 'expense', 'feed', 'মাছের খাবার ব্যবহার', 'cash', 23200, day(-5));
+  tx(bFish.id, f1.id, 'stock_purchase', 'stock_purchase', 'রুই পোনা purchase', 'bkash', 6400, day(-45), { party: pArot.id, ref_type: 'stock_movement', ref_id: fry, qty: 800, unit: 'pcs' });
+  const feedBuy2 = mov(items['ব্রয়লার ফিড'], bFish.id, 'purchase', 600, 58, 34800, day(-30));
+  tx(bFish.id, f1.id, 'stock_purchase', 'stock_purchase', 'মাছের খাবার', 'cash', 34800, day(-30), { ref_type: 'stock_movement', ref_id: feedBuy2, qty: 600, unit: 'kg' });
+  const feedUse2 = mov(items['ব্রয়লার ফিড'], bFish.id, 'use', 400, 58, 23200, day(-5));
+  tx(bFish.id, f1.id, 'expense', 'feed', 'মাছের খাবার ব্যবহার', 'cash', 23200, day(-5), { ref_type: 'stock_movement', ref_id: feedUse2, qty: 400, unit: 'kg' });
   run(`INSERT INTO events (tenant_id, farm_id, batch_id, date, type, qty, unit, value, withdrawal_days, meta, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     tid, f1.id, bFish.id, day(-18), 'water_test', 7.4, 'pH', 0, 0, JSON.stringify({ oxygen: '5.2 mg/L', ammonia: '0.02 mg/L' }), 'পানির পরীক্ষা', owner.id, now);
   run(`INSERT INTO events (tenant_id, farm_id, batch_id, date, type, qty, unit, value, withdrawal_days, meta, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -159,13 +163,14 @@ const demo = tx(() => {
 
   // ---- Crop batch ----
   const seed = mov(items['ধান বীজ (ব্রি-ধান ২৯)'], bRice.id, 'purchase', 20, 55, 1100, day(-60));
-  tx(bRice.id, f1.id, 'expense', 'stock_purchase', 'ধান বীজ', 'cash', 1100, day(-60), { ref_type: 'stock_movement', ref_id: seed, qty: 20, unit: 'kg' });
-  mov(items['ধান বীজ (ব্রি-ধান ২৯)'], bRice.id, 'use', 20, 55, 1100, day(-58));
+  tx(bRice.id, f1.id, 'stock_purchase', 'stock_purchase', 'ধান বীজ', 'cash', 1100, day(-60), { ref_type: 'stock_movement', ref_id: seed, qty: 20, unit: 'kg' });
+  const seedUse = mov(items['ধান বীজ (ব্রি-ধান ২৯)'], bRice.id, 'use', 20, 55, 1100, day(-58));
+  tx(bRice.id, f1.id, 'expense', 'seed', 'ধান বীজ used', 'cash', 1100, day(-58), { ref_type: 'stock_movement', ref_id: seedUse, qty: 20, unit: 'kg' });
   tx(null, f2.id, 'expense', 'rent', 'বর্গা জমির ভাড়া', 'cash', 4000, day(-50));
-  mov(items['ইউরিয়া সার'], bRice.id, 'purchase', 100, 27, 2700, day(-40), { party: pFeed.id });
-  tx(bRice.id, f1.id, 'expense', 'stock_purchase', 'ইউরিয়া সার', 'cash', 2700, day(-40), { qty: 100, unit: 'kg' });
-  mov(items['ইউরিয়া সার'], bRice.id, 'use', 60, 27, 1620, day(-30));
-  tx(bRice.id, f1.id, 'expense', 'fertilizer', 'ইউরিয়া সার প্রয়োগ', 'cash', 1620, day(-30), { qty: 60, unit: 'kg' });
+  const ureaBuy = mov(items['ইউরিয়া সার'], bRice.id, 'purchase', 100, 27, 2700, day(-40), { party: pFeed.id });
+  tx(bRice.id, f1.id, 'stock_purchase', 'stock_purchase', 'ইউরিয়া সার', 'cash', 2700, day(-40), { ref_type: 'stock_movement', ref_id: ureaBuy, qty: 100, unit: 'kg' });
+  const ureaUse = mov(items['ইউরিয়া সার'], bRice.id, 'use', 60, 27, 1620, day(-30));
+  tx(bRice.id, f1.id, 'expense', 'fertilizer', 'ইউরিয়া সার প্রয়োগ', 'cash', 1620, day(-30), { ref_type: 'stock_movement', ref_id: ureaUse, qty: 60, unit: 'kg' });
   tx(bRice.id, f1.id, 'expense', 'irrigation', 'সেচ (ডিজেল)', 'cash', 1800, day(-35));
   tx(bRice.id, f1.id, 'expense', 'labour', 'রোপণ দিনমজুর', 'cash', 6000, day(-57));
   run(`INSERT INTO events (tenant_id, farm_id, batch_id, date, type, qty, unit, value, withdrawal_days, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,

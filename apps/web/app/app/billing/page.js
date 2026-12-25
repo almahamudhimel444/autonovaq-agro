@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { PageHead, Field, Badge, Empty, useToast } from '@/components/ui';
+import { PageHead, Field, Badge, Empty, Loading, useToast } from '@/components/ui';
 
 export default function BillingPage() {
   const { t, lang, money, fmt, date } = useT();
@@ -24,8 +24,9 @@ export default function BillingPage() {
     } catch (e) { toast(e.message, true); }
   }
 
-  if (!data) return <div className="empty">{t('loading')}</div>;
+  if (!data) return <Loading text={t('loading')} />;
   const tn = data.tenant;
+  const methodLabel = (m) => { const v = t(m); return v === m ? m : v; };
   const planNames = { trial: t('planTrial'), basic: t('planBasic'), standard: t('planStandard'), pro: t('planPro') };
   const expired = tn.status !== 'active' || (tn.trial_ends_at && tn.trial_ends_at < new Date().toISOString().slice(0, 10) && tn.plan === 'trial');
   return (
@@ -33,9 +34,9 @@ export default function BillingPage() {
       <PageHead title={t('billing')} subtitle={expired ? (lang === 'bn' ? 'সাবস্ক্রিপশন সক্রিয় নয় — তথ্য পড়া ও এক্সপোর্ট চালু আছে।' : 'Subscription is not active — reading and export still work.') : null} />
       <div className="card">
         <div className="row" style={{ gap: 20 }}>
-          <div><div className="muted small">{t('plan')}</div><b className="big-num">{planNames[tn.plan] || tn.plan}</b></div>
+          <div><div className="muted small">{t('currentPlan')}</div><b className="big-num">{planNames[tn.plan] || t(tn.plan)}</b></div>
           <div><div className="muted small">{t('status')}</div><Badge status={tn.status}>{t(tn.status) || tn.status}</Badge></div>
-          <div><div className="muted small">{t('trialEnds')}</div><b>{date(tn.trial_ends_at)}</b></div>
+          {tn.plan === 'trial' && <div><div className="muted small">{t('trialEnds')}</div><b>{date(tn.trial_ends_at)}</b></div>}
         </div>
       </div>
 
@@ -62,7 +63,7 @@ export default function BillingPage() {
           <Field label={t('months')}><input type="number" min="1" value={form.months} onChange={(e) => setForm({ ...form, months: e.target.value })} /></Field>
           <Field label={t('method')}>
             <select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
-              <option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="bank">Bank</option>
+              <option value="bkash">{t('bkash')}</option><option value="nagad">{t('nagad')}</option><option value="bank">{t('bank')}</option>
             </select>
           </Field>
           <Field label={t('trxId')}><input value={form.trx_id} onChange={(e) => setForm({ ...form, trx_id: e.target.value })} /></Field>
@@ -76,7 +77,7 @@ export default function BillingPage() {
           <div className="table-wrap">
             <table>
               <thead><tr><th>{t('date')}</th><th>{t('plan')}</th><th className="num">{t('amount')}</th><th>{t('method')}</th><th>{t('trxId')}</th><th>{t('status')}</th></tr></thead>
-              <tbody>{data.payments.map((p) => <tr key={p.id}><td className="mono">{date((p.created_at || '').slice(0, 10))}</td><td>{planNames[p.plan] || p.plan}</td><td className="num">{money(p.amount)}</td><td>{p.method}</td><td className="mono">{p.trx_id}</td><td><Badge status={p.status}>{p.status}</Badge></td></tr>)}</tbody>
+              <tbody>{data.payments.map((p) => <tr key={p.id}><td className="mono">{date((p.created_at || '').slice(0, 10))}</td><td>{planNames[p.plan] || t(p.plan)}</td><td className="num">{money(p.amount)}</td><td>{methodLabel(p.method)}</td><td className="mono">{p.trx_id}</td><td><Badge status={p.status}>{t(p.status) || p.status}</Badge></td></tr>)}</tbody>
             </table>
           </div>
         )}

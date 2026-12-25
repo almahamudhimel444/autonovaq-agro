@@ -3,21 +3,23 @@
 import { useEffect, useState } from 'react';
 import { api, getUser } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { PageHead, Modal, Field, Badge, Empty, useToast } from '@/components/ui';
+import { PageHead, Modal, Field, Badge, Empty, Loading, useToast } from '@/components/ui';
+import { isBdPhone } from '@/lib/validate';
+import { auditLine } from '@/lib/audit';
 
 export default function UsersPage() {
-  const { t, lang, fmt, date } = useT();
+  const { t, lang, money, fmt, dateTime } = useT();
   const toast = useToast();
-  const [users, setUsers] = useState([]);
+  const [users, setUsers] = useState(null);
   const [me, setMe] = useState(null);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({});
-  const [logs, setLogs] = useState([]);
+  const [logs, setLogs] = useState(null);
   const [tab, setTab] = useState('users');
 
-  function load() { api('/users').then(setUsers).catch((e) => toast(e.message, true)); }
+  function load() { api('/users').then(setUsers).catch((e) => { toast(e.message, true); setUsers([]); }); }
   useEffect(() => { load(); setMe(getUser()); }, []);
-  useEffect(() => { if (tab === 'logs') api('/audit-logs').then(setLogs).catch((e) => toast(e.message, true)); }, [tab]);
+  useEffect(() => { if (tab === 'logs') { setLogs(null); api('/audit-logs').then(setLogs).catch((e) => { toast(e.message, true); setLogs([]); }); } }, [tab]);
 
   const isOwner = me?.role === 'owner';
 
@@ -25,10 +27,14 @@ export default function UsersPage() {
   function openEdit(u) { setForm({ id: u.id, name: u.name, phone: u.phone || '', role: u.role, farm_ids: u.farm_ids || '', can_money: !!u.can_money, can_approve: !!u.can_approve, active: !!u.active, password: '' }); setModal('edit'); }
 
   async function save() {
+    if (!form.name || !String(form.name).trim()) { toast(t('name') + ' ⚠', true); return; }
+    if (!isBdPhone(form.phone)) { toast(t('invalidPhone'), true); return; }
+    if (modal === 'new' && !form.email) { toast(t('email') + ' ⚠', true); return; }
+    if ((modal === 'new' || form.password) && String(form.password || '').length < 6) { toast(lang === 'bn' ? 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে' : 'Password must be at least 6 characters', true); return; }
     try {
       if (modal === 'new') await api('/users', { method: 'POST', body: form });
       else await api(`/users/${form.id}`, { method: 'PATCH', body: form });
-      toast(t('save')); setModal(null); load();
+      toast(t('saved')); setModal(null); load();
     } catch (e) { toast(e.message, true); }
   }
 
@@ -43,11 +49,12 @@ export default function UsersPage() {
       </div>
       {tab === 'users' && (
         <div className="card">
+          {!users ? <Loading text={t('loading')} /> : !users.length ? <Empty text={t('noData')} /> : (
           <div className="table-wrap">
             <table>
               <thead><tr><th>{t('name')}</th><th>{t('email')}</th><th>{t('role')}</th><th>{t('canMoney')}</th><th>{t('canApprove')}</th><th>{t('status')}</th><th></th></tr></thead>
               <tbody>
-                {users.map((u) => (
+                {(users || []).map((u) => (
                   <tr key={u.id}>
                     <td><b>{u.name}</b><div className="muted small">{u.phone || ''}</div></td>
                     <td className="mono small">{u.email}</td>
@@ -61,23 +68,27 @@ export default function UsersPage() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
       {tab === 'logs' && (
         <div className="card">
-          {!logs.length ? <Empty text={t('noData')} /> : (
+          {!logs ? <Loading text={t('loading')} /> : !logs.length ? <Empty text={t('noData')} /> : (
             <div className="table-wrap">
               <table>
                 <thead><tr><th>{t('date')}</th><th>{t('name')}</th><th>{t('actions')}</th><th>{t('details')}</th></tr></thead>
                 <tbody>
-                  {logs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="mono small">{date((l.created_at || '').replace('T', ' ').slice(0, 16))}</td>
-                      <td>{l.user_name || '—'}</td>
-                      <td><b>{l.action}</b> {l.entity} #{l.entity_id || ''}</td>
-                      <td className="small muted" style={{ maxWidth: 360, overflowWrap: 'anywhere' }}>{l.detail}</td>
-                    </tr>
-                  ))}
+                  {logs.map((l) => {
+                    const a = auditLine(l, t, money, fmt);
+                    return (
+                      <tr key={l.id}>
+                        <td className="mono small">{dateTime(l.created_at)}</td>
+                        <td>{l.user_name || '—'}</td>
+                        <td><b>{a.act}</b> {a.what}</td>
+                        <td className="small muted" style={{ maxWidth: 360, overflowWrap: 'anywhere' }}>{a.detail}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -90,7 +101,7 @@ export default function UsersPage() {
           footer={<><button className="btn" onClick={() => setModal(null)}>{t('cancel')}</button><button className="btn primary" onClick={save}>{t('save')}</button></>}>
           <div className="form-grid">
             <Field label={t('name')}><input value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus /></Field>
-            <Field label={t('phone')}><input value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
+            <Field label={t('phone')} hint="01XXXXXXXXX"><input type="tel" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
             {modal === 'new' && <Field label={t('email')}><input type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>}
             <Field label={t('role')}>
               <select value={form.role || 'worker'} onChange={(e) => setForm({ ...form, role: e.target.value })}>
@@ -98,7 +109,7 @@ export default function UsersPage() {
               </select>
             </Field>
             <Field label={modal === 'new' ? t('password') : t('resetPassword')} hint={modal === 'edit' && lang === 'bn' ? 'ফাঁকা রাখলে পাসওয়ার্ড বদলাবে না' : ''}>
-              <input type="text" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={lang === 'bn' ? 'কমপক্ষে ৬ অক্ষর' : 'min 6 characters'} />
+              <input type="password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder={lang === 'bn' ? 'কমপক্ষে ৬ অক্ষর' : 'min 6 characters'} autoComplete="new-password" />
             </Field>
             <label className="field check"><input type="checkbox" checked={!!form.can_money} onChange={(e) => setForm({ ...form, can_money: e.target.checked })} /> {t('canMoney')}</label>
             <label className="field check"><input type="checkbox" checked={!!form.can_approve} onChange={(e) => setForm({ ...form, can_approve: e.target.checked })} /> {t('canApprove')}</label>

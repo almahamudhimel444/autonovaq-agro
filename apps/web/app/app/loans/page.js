@@ -2,40 +2,47 @@
 
 import { useEffect, useState } from 'react';
 import { api, getUser } from '@/lib/api';
-import { useT } from '@/lib/i18n';
-import { PageHead, Modal, Field, Badge, Empty, Stat, useToast } from '@/components/ui';
+import { useT, dhakaToday } from '@/lib/i18n';
+import { PageHead, Modal, Field, Badge, Empty, Stat, Loading, useToast } from '@/components/ui';
+import { checkNonNegative } from '@/lib/validate';
 
 export default function LoansPage() {
   const { t, lang, money, fmt, date } = useT();
   const toast = useToast();
-  const [loans, setLoans] = useState([]);
+  const [loans, setLoans] = useState(null);
   const [parties, setParties] = useState([]);
   const [me, setMe] = useState(null);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({});
   const [insFor, setInsFor] = useState(null);
-  const [ins, setIns] = useState({ principal: '', interest: '', date: new Date().toISOString().slice(0, 10), account: 'cash', via_produce: false, notes: '' });
+  const [ins, setIns] = useState({ principal: '', interest: '', date: dhakaToday(), account: 'cash', via_produce: false, notes: '' });
 
-  function load() { api('/loans').then(setLoans).catch((e) => toast(e.message, true)); }
+  function load() { api('/loans').then(setLoans).catch((e) => { toast(e.message, true); setLoans([]); }); }
   useEffect(() => { setMe(getUser()); load(); api('/parties').then(setParties).catch(() => {}); }, []);
   const canMoney = !!me?.canMoney;
 
-  function openNew() { setForm({ kind: 'loan', party_id: '', principal: '', interest_rate: '', start_date: new Date().toISOString().slice(0, 10), account: 'cash', notes: '' }); setModal('loan'); }
+  function openNew() { setForm({ kind: 'loan', party_id: '', principal: '', interest_rate: '', start_date: dhakaToday(), account: 'cash', notes: '' }); setModal('loan'); }
   async function saveLoan() {
-    try { await api('/loans', { method: 'POST', body: { ...form, party_id: form.party_id || null } }); toast(t('save')); setModal(null); load(); } catch (e) { toast(e.message, true); }
+    const err = checkNonNegative(form, [['principal', 'principal'], ['interest_rate', 'interestRate']], t);
+    if (err) { toast(err, true); return; }
+    if (!(Number(form.principal) > 0)) { toast(t('principal') + ' ⚠', true); return; }
+    try { await api('/loans', { method: 'POST', body: { ...form, party_id: form.party_id || null } }); toast(t('saved')); setModal(null); load(); } catch (e) { toast(e.message, true); }
   }
   async function saveIns() {
+    const err = checkNonNegative(ins, [['principal', 'principal'], ['interest', 'interest']], t);
+    if (err) { toast(err, true); return; }
+    if (!(Number(ins.principal) > 0) && !(Number(ins.interest) > 0)) { toast(t('enterQtyOrValue'), true); return; }
     try {
       const r = await api(`/loans/${insFor.id}/instalments`, { method: 'POST', body: { ...ins, via_produce: !!ins.via_produce } });
-      toast(r.status === 'closed' ? (lang === 'bn' ? 'ঋণ পরিশোধ সম্পন্ন' : 'Loan closed') : t('save'));
-      setInsFor(null); setIns({ principal: '', interest: '', date: new Date().toISOString().slice(0, 10), account: 'cash', via_produce: false, notes: '' }); load();
+      toast(r.status === 'closed' ? (lang === 'bn' ? 'ঋণ পরিশোধ সম্পন্ন' : 'Loan closed') : t('saved'));
+      setInsFor(null); setIns({ principal: '', interest: '', date: dhakaToday(), account: 'cash', via_produce: false, notes: '' }); load();
     } catch (e) { toast(e.message, true); }
   }
 
   if (!canMoney) return (<><PageHead title={t('loans')} /><div className="card"><Empty text={t('moneyHidden')} /></div></>);
 
-  const totalLoan = loans.filter((l) => l.kind === 'loan' && l.status === 'active').reduce((s, l) => s + Number(l.outstanding || 0), 0);
-  const totalDadon = loans.filter((l) => l.kind === 'dadon' && l.status === 'active').reduce((s, l) => s + Number(l.outstanding || 0), 0);
+  const totalLoan = (loans || []).filter((l) => l.kind === 'loan' && l.status === 'active').reduce((s, l) => s + Number(l.outstanding || 0), 0);
+  const totalDadon = (loans || []).filter((l) => l.kind === 'dadon' && l.status === 'active').reduce((s, l) => s + Number(l.outstanding || 0), 0);
 
   return (
     <>
@@ -44,20 +51,21 @@ export default function LoansPage() {
         actions={<button className="btn primary" onClick={openNew}>＋ {t('newLoan')}</button>}
       />
       <div className="grid g2" style={{ marginBottom: 16 }}>
-        <Stat label={lang === 'bn' ? 'বাকি ঋণ' : 'Outstanding loans'} value={money(totalLoan)} tone="warn" />
-        <Stat label={lang === 'bn' ? 'বাকি দাদন' : 'Outstanding dadon'} value={money(totalDadon)} tone="warn" />
+        <Stat label={lang === 'bn' ? 'বাকি ঋণ (আমরা দেব)' : 'Outstanding loans (we owe)'} value={money(totalLoan)} sub={t('payables')} tone="warn" />
+        <Stat label={lang === 'bn' ? 'বাকি দাদন (আমরা দেব)' : 'Outstanding dadon (we owe)'} value={money(totalDadon)} sub={`${t('payables')} · ${t('parties')}`} tone="warn" />
       </div>
       <div className="card">
-        {!loans.length ? <Empty text={t('noData')} /> : (
+        {!loans ? <Loading text={t('loading')} /> : !loans.length ? <Empty text={t('noData')} /> : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>{t('date')}</th><th>{t('party')}</th><th>{t('type')}</th><th className="num">{t('principal')}</th><th className="num">{t('outstanding')}</th><th>{t('status')}</th><th>{t('notes')}</th><th></th></tr></thead>
+              <thead><tr><th>{t('date')}</th><th>{t('party')}</th><th>{t('type')}</th><th className="num">{t('interestRate')}</th><th className="num">{t('principal')}</th><th className="num">{t('outstanding')}</th><th>{t('status')}</th><th>{t('notes')}</th><th></th></tr></thead>
               <tbody>
                 {loans.map((l) => (
                   <tr key={l.id}>
                     <td className="mono">{date(l.start_date)}</td>
                     <td>{l.party_name || '—'}</td>
-                    <td><Badge status={l.kind === 'dadon' ? 'dadon' : 'planned'}>{t(l.kind)}</Badge>{Number(l.interest_rate) > 0 && <span className="small muted"> {fmt(l.interest_rate)}%</span>}</td>
+                    <td><Badge status={l.kind === 'dadon' ? 'dadon' : 'planned'}>{t(l.kind)}</Badge></td>
+                    <td className="num">{fmt(l.interest_rate)}%</td>
                     <td className="num">{money(l.principal)}</td>
                     <td className="num"><b>{money(l.outstanding)}</b></td>
                     <td><Badge status={l.status === 'active' ? 'pending' : 'done'}>{t(l.status === 'active' ? 'active' : 'closed')}</Badge></td>
@@ -71,9 +79,9 @@ export default function LoansPage() {
         )}
       </div>
 
-      {loans.filter((l) => l.instalments?.length).map((l) => (
+      {(loans || []).filter((l) => l.instalments?.length).map((l) => (
         <div className="card" key={`i${l.id}`}>
-          <h3>{t('instalment')} — {l.party_name || '-'} #{l.id} ({t(l.kind)})</h3>
+          <h3>{t('instalmentsOf')} — {l.party_name || '-'} #{l.id} ({t(l.kind)})</h3>
           <div className="table-wrap">
             <table>
               <thead><tr><th>{t('date')}</th><th className="num">{t('principal')}</th><th className="num">{t('interest')}</th><th>{t('account')}</th><th>{t('notes')}</th></tr></thead>
@@ -109,8 +117,8 @@ export default function LoansPage() {
                 {parties.map((p) => <option key={p.id} value={p.id}>{p.name} ({t(p.type) || p.type})</option>)}
               </select>
             </Field>
-            <Field label={t('principal')}><input type="number" step="any" value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value })} autoFocus /></Field>
-            <Field label={t('interestRate')}><input type="number" step="any" value={form.interest_rate} onChange={(e) => setForm({ ...form, interest_rate: e.target.value })} /></Field>
+            <Field label={t('principal')}><input type="number" min="0" step="any" value={form.principal} onChange={(e) => setForm({ ...form, principal: e.target.value })} autoFocus /></Field>
+            <Field label={t('interestRate')}><input type="number" min="0" step="any" value={form.interest_rate} onChange={(e) => setForm({ ...form, interest_rate: e.target.value })} /></Field>
             <Field label={t('date')}><input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} /></Field>
             <Field label={t('account')}>
               <select value={form.account} onChange={(e) => setForm({ ...form, account: e.target.value })}>
@@ -126,8 +134,8 @@ export default function LoansPage() {
         <Modal title={`${t('addInstalment')} — ${insFor.party_name || ''} (${money(insFor.outstanding)})`} onClose={() => setInsFor(null)}
           footer={<><button className="btn" onClick={() => setInsFor(null)}>{t('cancel')}</button><button className="btn primary" onClick={saveIns}>{t('save')}</button></>}>
           <div className="form-grid">
-            <Field label={t('principal')}><input type="number" step="any" value={ins.principal} onChange={(e) => setIns({ ...ins, principal: e.target.value })} autoFocus /></Field>
-            <Field label={t('interest')}><input type="number" step="any" value={ins.interest} onChange={(e) => setIns({ ...ins, interest: e.target.value })} /></Field>
+            <Field label={t('principal')}><input type="number" min="0" step="any" value={ins.principal} onChange={(e) => setIns({ ...ins, principal: e.target.value })} autoFocus /></Field>
+            <Field label={t('interest')}><input type="number" min="0" step="any" value={ins.interest} onChange={(e) => setIns({ ...ins, interest: e.target.value })} /></Field>
             <Field label={t('date')}><input type="date" value={ins.date} onChange={(e) => setIns({ ...ins, date: e.target.value })} /></Field>
             <Field label={t('account')}>
               <select value={ins.account} onChange={(e) => setIns({ ...ins, account: e.target.value })}>

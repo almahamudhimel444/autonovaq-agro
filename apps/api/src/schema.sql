@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS parties (
   credit_limit REAL DEFAULT 0,
   opening_balance REAL DEFAULT 0,
   notes TEXT,
+  deleted_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS stock_items (
   reorder_level REAL DEFAULT 0,
   avg_cost REAL DEFAULT 0,
   notes TEXT,
+  deleted_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -168,6 +170,7 @@ CREATE TABLE IF NOT EXISTS sales (
   paid REAL NOT NULL DEFAULT 0,
   account TEXT DEFAULT 'cash',
   notes TEXT,
+  deleted_at TEXT,
   created_by INTEGER,
   created_at TEXT NOT NULL
 );
@@ -270,6 +273,7 @@ CREATE TABLE IF NOT EXISTS notices (
   body TEXT,
   audience TEXT NOT NULL DEFAULT 'all', -- all | role:worker | farm:1
   created_by INTEGER,
+  deleted_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -291,6 +295,22 @@ CREATE TABLE IF NOT EXISTS machinery (
   running_hours REAL DEFAULT 0,
   service_due TEXT,
   notes TEXT,
+  deleted_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Repair / fuel / service / usage log for each machine.
+CREATE TABLE IF NOT EXISTS machinery_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id INTEGER NOT NULL,
+  machinery_id INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  type TEXT NOT NULL, -- repair | fuel | service | usage
+  hours REAL DEFAULT 0,
+  cost REAL DEFAULT 0,
+  account TEXT DEFAULT 'cash',
+  notes TEXT,
+  created_by INTEGER,
   created_at TEXT NOT NULL
 );
 

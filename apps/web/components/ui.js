@@ -64,6 +64,16 @@ export function Empty({ text }) {
   return <div className="empty">{text}</div>;
 }
 
+// Honest loading state: shown until the data actually arrives.
+export function Loading({ text }) {
+  return (
+    <div className="loading-box" role="status" aria-live="polite">
+      <span className="spinner" aria-hidden="true" />
+      <span>{text || '...'}</span>
+    </div>
+  );
+}
+
 export function Field({ label, children, hint }) {
   return (
     <label className="field">

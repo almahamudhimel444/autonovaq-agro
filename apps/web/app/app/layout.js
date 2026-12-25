@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { api, getUser, clearSession, getToken } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
+import { Loading } from '@/components/ui';
 
 const FULL_NAV = [
   { group: 'navMain', items: [['dashboard', '/app', '🏠'], ['today', '/app/today', '📅']] },
@@ -67,7 +68,7 @@ export default function AppLayout({ children }) {
   }
 
   const nav = isWorker ? WORKER_NAV : FULL_NAV;
-  const initials = (user?.name || 'U').split(' ').map((x) => x[0]).slice(0, 2).join('').toUpperCase();
+  const initials = (user?.name || 'U').replace(/[()\[\]{}.,/\\_-]/g, ' ').split(/\s+/).filter(Boolean).map((x) => x[0]).slice(0, 2).join('').toUpperCase();
 
   return (
     <div className="shell">
@@ -117,7 +118,7 @@ export default function AppLayout({ children }) {
           </div>
           <div className="avatar">{initials}</div>
         </header>
-        <div className="content">{ready ? children : <div className="empty">{t('loading')}</div>}</div>
+        <div className="content">{ready ? children : <Loading text={t('loading')} />}</div>
       </div>
     </div>
   );

@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
-import { useT } from '@/lib/i18n';
-import { PageHead, Modal, Field, Badge, Empty, Stat, useToast } from '@/components/ui';
+import { useT, dhakaToday } from '@/lib/i18n';
+import { PageHead, Modal, Field, Badge, Empty, Stat, Loading, useToast } from '@/components/ui';
 import { alertText } from '@/lib/alerts';
+import { checkNonNegative } from '@/lib/validate';
 
 const EVENT_TYPES = ['feed', 'mortality', 'vaccine', 'medicine', 'weight', 'egg', 'milk', 'harvest', 'honey', 'cocoon', 'irrigation', 'fertilizer', 'sowing', 'water_test', 'sampling', 'insemination', 'calving', 'other'];
 const STOCK_USE = ['feed', 'fertilizer', 'medicine', 'vaccine', 'irrigation', 'harvest'];
@@ -32,18 +33,21 @@ export default function BatchDetailPage() {
   useEffect(() => {
     load();
     api('/stock-items').then(setItems).catch(() => {});
-    setForm((f) => ({ ...f, date: new Date().toISOString().slice(0, 10) }));
+    setForm((f) => ({ ...f, date: dhakaToday() }));
   }, [id]);
 
   const suggestionUnits = useMemo(() => ({ feed: 'kg', mortality: 'pcs', egg: 'pcs', milk: 'litre', weight: 'pcs', harvest: 'kg', honey: 'kg', cocoon: 'kg', water_test: 'pH', sampling: 'pcs', fertilizer: 'kg', medicine: 'ml', vaccine: 'dose', insemination: 'time', calving: 'pcs', irrigation: 'time', sowing: 'kg' }), []);
 
   async function saveEvent() {
+    const err = checkNonNegative(form, [['qty', 'qty'], ['value', 'value'], ['withdrawal_days', 'withdrawalDays']], t);
+    if (err) { toast(err, true); return; }
+    if (!(Number(form.qty) > 0) && !(Number(form.value) > 0)) { toast(t('enterQtyOrValue'), true); return; }
     try {
       const res = await api('/events', { method: 'POST', body: { ...form, batch_id: Number(id), item_id: form.item_id || null, unit: form.unit || suggestionUnits[form.type] || '' } });
       if (res.pending) toast(lang === 'bn' ? 'অনুমোদনের জন্য পাঠানো হয়েছে' : 'Sent for approval');
-      else toast(t('save'));
+      else toast(t('saved'));
       setModal(false);
-      setForm({ type: 'feed', date: new Date().toISOString().slice(0, 10), qty: '', unit: '', value: '', item_id: '', withdrawal_days: '', notes: '' });
+      setForm({ type: 'feed', date: dhakaToday(), qty: '', unit: '', value: '', item_id: '', withdrawal_days: '', notes: '' });
       load();
     } catch (e) { toast(e.message, true); }
   }
@@ -62,15 +66,15 @@ export default function BatchDetailPage() {
   async function saveTask() {
     try {
       await api('/tasks', { method: 'POST', body: { ...taskForm, batch_id: Number(id), farm_id: data.batch.farm_id } });
-      toast(t('save')); setTaskForm(null); load();
+      toast(t('saved')); setTaskForm(null); load();
     } catch (e) { toast(e.message, true); }
   }
   async function addPhoto() {
     if (!photoUrl) return;
-    try { await api('/attachments', { method: 'POST', body: { ref_type: 'batch', ref_id: Number(id), url: photoUrl } }); setPhotoUrl(''); toast(t('save')); load(); } catch (e) { toast(e.message, true); }
+    try { await api('/attachments', { method: 'POST', body: { ref_type: 'batch', ref_id: Number(id), url: photoUrl } }); setPhotoUrl(''); toast(t('saved')); load(); } catch (e) { toast(e.message, true); }
   }
 
-  if (!data) return <div className="empty">{t('loading')}</div>;
+  if (!data) return <Loading text={t('loading')} />;
   const { batch: b, pnl, alerts, events } = data;
   const tabs = [['entries', t('events')], ['money', t('costEntries')], ['sales', t('sales')], ['stock', t('stockUsed')], ['tasks', t('tasks')], ['photos', lang === 'bn' ? 'ছবি' : 'Photos']];
 
@@ -81,7 +85,7 @@ export default function BatchDetailPage() {
         subtitle={<Link href="/app/batches">← {t('batches')}</Link>}
         actions={<>
           {b.status !== 'closed' && <button className="btn" onClick={() => setModal(true)}>＋ {t('addEvent')}</button>}
-          {b.status !== 'closed' && <button className="btn" onClick={() => setTaskForm({ title: '', type: 'vaccine', due_date: new Date().toISOString().slice(0, 10), repeat: 'none', notes: '' })}>＋ {t('addTaskTitle')}</button>}
+          {b.status !== 'closed' && <button className="btn" onClick={() => setTaskForm({ title: '', type: 'vaccine', due_date: dhakaToday(), repeat: 'none', notes: '' })}>＋ {t('addTaskTitle')}</button>}
           {b.status !== 'closed' && <button className="btn danger" onClick={closeBatch}>{t('closeBatch')}</button>}
         </>}
       />
@@ -91,7 +95,7 @@ export default function BatchDetailPage() {
           <Badge status={b.status}>{t(b.status)}</Badge>
           <Badge status="planned">{t(b.kind)}</Badge>
           <span>🏡 {b.farm_name}{b.location_name ? ` · ${b.location_name}` : ''}</span>
-          <span>🌱 {b.commodity || '—'} {b.category ? `(${b.category})` : ''}{b.season ? ` · ${b.season}` : ''}</span>
+          <span>🌱 {b.commodity || t(b.kind)} {b.category ? `(${b.category})` : ''}{b.season ? ` · ${t(b.season)}` : ''}</span>
           <span>📅 {date(b.start_date)}{b.expected_end ? ` → ${date(b.expected_end)}` : ''}{b.end_date ? ` · ${t('closed')}: ${date(b.end_date)}` : ''}</span>
           {Number(b.opening_count) > 0 && <span>🐾 {t('openingCount')}: {fmt(b.opening_count)}</span>}
           {Number(b.opening_value) > 0 && <span>💵 {t('openingValue')}: {money(b.opening_value)}</span>}
@@ -126,8 +130,8 @@ export default function BatchDetailPage() {
                   {events.map((e) => (
                     <tr key={e.id}>
                       <td className="mono">{date(e.date)}</td>
-                      <td><Badge status={e.type === 'mortality' ? 'low' : 'active'}>{t(e.type) || e.type}</Badge>{e.withdrawal_days > 0 && <span className="small muted"> ⏳ {fmt(e.withdrawal_days)}d</span>}</td>
-                      <td className="num">{fmt(e.qty, Number(e.qty) % 1 ? 2 : 0)} {e.unit || ''}</td>
+                      <td><Badge status={e.type === 'mortality' ? 'low' : 'active'}>{t(e.type)}</Badge>{e.withdrawal_days > 0 && <span className="small muted"> ⏳ {fmt(e.withdrawal_days)} {lang === 'bn' ? 'দিন' : 'd'}</span>}</td>
+                      <td className="num">{fmt(e.qty, Number(e.qty) % 1 ? 2 : 0)} {t(e.unit || '') === e.unit ? (e.unit || '') : t(e.unit)}</td>
                       <td className="num">{e.value ? money(e.value) : '—'}</td>
                       <td className="small">{e.notes || (e.meta ? <code className="small">{e.meta}</code> : '')}</td>
                       <td className="right">{b.status !== 'closed' && <button className="btn small ghost" onClick={() => delEvent(e.id)}>🗑</button>}</td>
@@ -243,7 +247,7 @@ export default function BatchDetailPage() {
               </select>
             </Field>
             <Field label={t('date')}><input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-            <Field label={t('qty')}><input type="number" step="any" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} /></Field>
+            <Field label={t('qty')}><input type="number" min="0" step="any" value={form.qty} onChange={(e) => setForm({ ...form, qty: e.target.value })} /></Field>
             <Field label={t('unit')}><input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} placeholder={suggestionUnits[form.type] || ''} /></Field>
             {STOCK_USE.includes(form.type) && (
               <Field label={t('stockItem')} hint={form.type === 'harvest' ? (lang === 'bn' ? 'ফসল স্টকে যোগ হবে' : 'Harvest adds to stock') : (lang === 'bn' ? 'স্টক থেকে কমে যাবে' : 'Stock is reduced')}>
@@ -254,11 +258,11 @@ export default function BatchDetailPage() {
               </Field>
             )}
             <Field label={t('cost')} hint={lang === 'bn' ? 'খরচ হলে টাকা; দুধ, ডিম, ফসলের দাম হলে আয়' : 'Cost for expenses; income value for milk, eggs or harvest'}>
-              <input type="number" step="any" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
+              <input type="number" min="0" step="any" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
             </Field>
             {WITHDRAWAL.includes(form.type) && (
               <Field label={t('withdrawalDays')} hint={lang === 'bn' ? 'লেবেল বা ডাক্তারের বলা দিন। এই দিনে বিক্রি বন্ধ থাকবে।' : 'Days from the label or vet. Sales stay blocked until then.'}>
-                <input type="number" value={form.withdrawal_days} onChange={(e) => setForm({ ...form, withdrawal_days: e.target.value })} />
+                <input type="number" min="0" value={form.withdrawal_days} onChange={(e) => setForm({ ...form, withdrawal_days: e.target.value })} />
               </Field>
             )}
             {form.type === 'weight' && (

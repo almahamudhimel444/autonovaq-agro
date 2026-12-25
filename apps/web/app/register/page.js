@@ -19,6 +19,7 @@ export default function RegisterPage() {
     e.preventDefault();
     setErr('');
     if (form.password !== form.confirm) { setErr(lang === 'bn' ? 'দুটি পাসওয়ার্ড মিলছে না।' : 'The two passwords do not match.'); return; }
+    if (form.phone && !/^(?:\+?880|0)1[3-9]\d{8}$/.test(String(form.phone).replace(/[\s-]/g, ''))) { setErr(t('invalidPhone')); return; }
     setBusy(true);
     try {
       const res = await api('/auth/register', { method: 'POST', body: form });
@@ -60,7 +61,7 @@ export default function RegisterPage() {
             </label>
             <label className="field">
               <span>{t('phone')}</span>
-              <input value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="01XXXXXXXXX" />
+              <input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="01XXXXXXXXX" pattern="(?:\+?880|0)1[3-9][0-9]{8}" title={t('invalidPhone')} />
             </label>
             <label className="field">
               <span>{t('password')}</span>

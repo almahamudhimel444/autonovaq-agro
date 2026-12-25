@@ -1,14 +1,16 @@
 import { Hono } from 'hono';
 import { all, get, run, tx } from '../db.js';
-import { audit, nowIso, num, dhakaDate, round2, batchProfit, setting } from '../util.js';
+import { audit, nowIso, num, dhakaDate, dhakaDay, round2, batchProfit, setting, firstNegative, firstNonNumeric } from '../util.js';
 import { canApprove, canSeeMoney } from '../auth.js';
+import { itemPurchaseAvg } from './inventory.js';
 
 const batches = new Hono();
 
 const KINDS = ['crop', 'poultry', 'fish', 'hatchery', 'livestock', 'bee', 'silk'];
 const PRODUCTION_TYPES = ['milk', 'egg', 'harvest', 'honey', 'cocoon', 'home_use', 'gift'];
 const STOCK_USE_TYPES = ['feed', 'fertilizer', 'medicine', 'pesticide', 'use'];
-const EXPENSE_TYPES = ['feed', 'fertilizer', 'medicine', 'pesticide', 'vaccine', 'irrigation', 'labour', 'transport', 'other'];
+const EXPENSE_TYPES = ['feed', 'fertilizer', 'medicine', 'pesticide', 'vaccine', 'irrigation', 'labour', 'transport', 'insemination', 'breeding', 'other'];
+const EVENT_TYPES = ['mortality', 'vaccine', 'medicine', 'weight', 'milk', 'egg', 'feed', 'water_test', 'irrigation', 'fertilizer', 'pesticide', 'sowing', 'harvest', 'insemination', 'calving', 'sampling', 'honey', 'cocoon', 'home_use', 'gift', 'other'];
 
 export function batchAlerts(tenantId, batch) {
   const alerts = [];
@@ -24,8 +26,7 @@ export function batchAlerts(tenantId, batch) {
   for (const kind of ['milk', 'egg']) {
     const days = [];
     for (let i = 0; i < 10; i++) {
-      const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
-      days.push(get("SELECT COALESCE(SUM(qty),0) AS v FROM events WHERE tenant_id = ? AND batch_id = ? AND type = ? AND date = ? AND notes IS NULL", tenantId, batch.id, kind, d).v);
+      days.push(get("SELECT COALESCE(SUM(qty),0) AS v FROM events WHERE tenant_id = ? AND batch_id = ? AND type = ? AND date = ? AND notes IS NULL", tenantId, batch.id, kind, dhakaDay(-i)).v);
     }
     const recent = (num(days[1]) + num(days[2])) / 2;
     const older = days.slice(3).reduce((a, b) => a + num(b), 0) / 7;
@@ -95,6 +96,9 @@ batches.post('/batches', async (c) => {
   const u = c.get('user');
   const b = await c.req.json();
   if (!b.name || !b.farm_id || !KINDS.includes(b.kind)) return c.json({ error: 'Name, farm and a valid kind are required' }, 400);
+  const BATCH_NUM_FIELDS = [['opening_count', 'Opening count'], ['opening_weight_kg', 'Opening weight'], ['opening_value', 'Opening value']];
+  const bad = firstNegative(b, BATCH_NUM_FIELDS) || firstNonNumeric(b, BATCH_NUM_FIELDS);
+  if (bad) return c.json({ error: bad }, 400);
   const farm = get('SELECT id FROM farms WHERE id = ? AND tenant_id = ?', Number(b.farm_id), u.tenantId);
   if (!farm) return c.json({ error: 'Farm not found' }, 404);
   const r = run(
@@ -162,11 +166,17 @@ batches.post('/events', async (c) => {
   const u = c.get('user');
   const b = await c.req.json();
   if (!b.type || !b.date) return c.json({ error: 'Event type and date are required' }, 400);
+  if (!EVENT_TYPES.includes(b.type)) return c.json({ error: 'Invalid event type' }, 400);
   const batch = b.batch_id ? get('SELECT * FROM batches WHERE id = ? AND tenant_id = ?', Number(b.batch_id), u.tenantId) : null;
   if (b.batch_id && !batch) return c.json({ error: 'Batch not found' }, 404);
   if (batch?.status === 'closed') return c.json({ error: 'Batch is closed. Use a correction through Approvals.' }, 403);
+  const bad = firstNegative(b, [['qty', 'Quantity'], ['value', 'Value'], ['withdrawal_days', 'Withdrawal days']])
+    || firstNonNumeric(b, [['qty', 'Quantity'], ['value', 'Value'], ['withdrawal_days', 'Withdrawal days']]);
+  if (bad) return c.json({ error: bad }, 400);
   const qty = num(b.qty);
   const value = num(b.value);
+  // An empty daily entry is not a record: require at least one real value.
+  if (qty <= 0 && value <= 0) return c.json({ error: 'Enter a quantity or a value' }, 400);
   const item = b.item_id ? get('SELECT * FROM stock_items WHERE id = ? AND tenant_id = ?', Number(b.item_id), u.tenantId) : null;
   const withdrawalDays = Math.max(0, Math.round(num(b.withdrawal_days)));
   const now = nowIso();
@@ -177,10 +187,20 @@ batches.post('/events', async (c) => {
     if (qty > limit && !canApprove(u)) {
       const r = run("INSERT INTO approvals (tenant_id, type, title, payload, status, requested_by, created_at) VALUES (?,?,?,?,?,?,?)",
         u.tenantId, 'deaths', `Deaths above limit: ${batch?.name || ''} (${qty})`,
-        JSON.stringify({ batch_id: b.batch_id, type: b.type, date: b.date, qty, notes: b.notes }), 'pending', u.sub, now);
+        JSON.stringify({ batch_id: b.batch_id, farm_id: batch?.farm_id, type: b.type, date: b.date, qty, notes: b.notes }), 'pending', u.sub, now);
       return c.json({ approval_id: r.id, pending: true }, 202);
     }
   }
+
+  // Stock consumption cost: the quantity used x average purchase cost.
+  const stockUse = !!item && STOCK_USE_TYPES.includes(b.type) && qty > 0;
+  const avg = stockUse ? (itemPurchaseAvg(u.tenantId, item.id) ?? Math.max(0, num(item.avg_cost))) : 0;
+  const usageCost = stockUse ? round2(qty * avg) : 0;
+  // A feed/fertilizer/medicine event with a stock item is expensed at stock cost (never at the entered purchase value).
+  // Without a stock item, the entered value is the expense. Usage costs are never counted twice.
+  const expenseAmount = stockUse ? usageCost : (EXPENSE_TYPES.includes(b.type) ? value : 0);
+  const limit = num(setting(u.tenantId, 'approval_expense_limit', '10000'), 10000);
+  const pendingApproval = expenseAmount > limit && expenseAmount > 0 && !canApprove(u);
 
   const out = tx(() => {
     const e = run(
@@ -189,36 +209,37 @@ batches.post('/events', async (c) => {
       u.tenantId, batch?.farm_id || null, b.batch_id || null, b.date, b.type, qty, b.unit || null, value,
       item?.id || null, withdrawalDays, b.meta ? JSON.stringify(b.meta) : null, b.notes || null, u.sub, now
     );
-    // Event-driven stock movement
-    if (item && STOCK_USE_TYPES.includes(b.type) && qty > 0) {
-      run(`INSERT INTO stock_movements (tenant_id, item_id, batch_id, type, qty, unit_cost, amount, date, notes, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        u.tenantId, item.id, b.batch_id || null, 'use', qty, num(item.avg_cost), round2(qty * num(item.avg_cost)), b.date, b.notes || null, u.sub, now);
-    }
-    if (item && b.type === 'harvest' && qty > 0) {
-      run(`INSERT INTO stock_movements (tenant_id, item_id, batch_id, type, qty, unit_cost, amount, date, notes, created_by, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        u.tenantId, item.id, b.batch_id || null, 'production', qty, 0, value, b.date, b.notes || null, u.sub, now);
-    }
-    // Event-driven expense (only for cost events with a value)
-    if (value > 0 && EXPENSE_TYPES.includes(b.type)) {
-      const limit = num(setting(u.tenantId, 'approval_expense_limit', '10000'), 10000);
-      const pendingApproval = value > limit && !canApprove(u);
-      if (!pendingApproval) {
+    if (!pendingApproval) {
+      // Event-driven stock movement: consumption or harvest production.
+      if (stockUse) {
+        run(`INSERT INTO stock_movements (tenant_id, item_id, batch_id, type, qty, unit_cost, amount, date, notes, created_by, created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          u.tenantId, item.id, b.batch_id || null, 'use', qty, avg, usageCost, b.date, b.notes || null, u.sub, now);
+      }
+      if (item && b.type === 'harvest' && qty > 0) {
+        run(`INSERT INTO stock_movements (tenant_id, item_id, batch_id, type, qty, unit_cost, amount, date, notes, created_by, created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          u.tenantId, item.id, b.batch_id || null, 'production', qty, 0, value, b.date, b.notes || null, u.sub, now);
+      }
+      if (expenseAmount > 0) {
         run(`INSERT INTO transactions (tenant_id, farm_id, batch_id, date, type, category, head, account, amount, qty, unit, notes, ref_type, ref_id, created_by, created_at)
              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          u.tenantId, batch?.farm_id || null, b.batch_id || null, b.date, 'expense', b.type, b.category || b.type,
-          b.account || 'cash', value, qty, b.unit || null, b.notes || null, 'event', e.id, u.sub, now);
+          u.tenantId, batch?.farm_id || null, b.batch_id || null, b.date, 'expense', b.type,
+          stockUse ? `${item.name} used` : (b.category || b.type), b.account || 'cash', expenseAmount, qty, b.unit || null,
+          b.notes || null, 'event', e.id, u.sub, now);
       }
-      if (pendingApproval) {
-        run("INSERT INTO approvals (tenant_id, type, title, payload, status, requested_by, created_at) VALUES (?,?,?,?,?,?,?)",
-          u.tenantId, 'expense', `Expense above limit: ${b.type} ৳${value}`, JSON.stringify({ batch_id: b.batch_id, farm_id: batch?.farm_id, date: b.date, type: 'expense', category: b.type, amount: value, account: b.account || 'cash', notes: b.notes }), 'pending', u.sub, now);
-      }
+    }
+    if (pendingApproval) {
+      // Nothing touches the books until approval. The ledger entry is created once, on approval.
+      run("INSERT INTO approvals (tenant_id, type, title, payload, status, requested_by, created_at) VALUES (?,?,?,?,?,?,?)",
+        u.tenantId, 'expense', `Expense above limit: ${b.type} ৳${expenseAmount}`,
+        JSON.stringify({ batch_id: b.batch_id, farm_id: batch?.farm_id, date: b.date, type: 'expense', category: b.type, amount: expenseAmount, account: b.account || 'cash', notes: b.notes || null, item_id: item?.id || null, qty, unit: b.unit || null, event_id: e.id, head: stockUse ? `${item.name} used` : (b.category || b.type) }),
+        'pending', u.sub, now);
     }
     return e;
   });
-  audit(u.tenantId, u.sub, 'create', 'event', out.id, { type: b.type, qty, value });
-  return c.json({ ...get('SELECT * FROM events WHERE id = ?', out.id), pending: false }, 201);
+  audit(u.tenantId, u.sub, 'create', 'event', out.id, { type: b.type, qty, value, pending: pendingApproval });
+  return c.json({ ...get('SELECT * FROM events WHERE id = ?', out.id), pending: pendingApproval }, pendingApproval ? 202 : 201);
 });
 
 batches.delete('/events/:id', (c) => {
@@ -227,6 +248,9 @@ batches.delete('/events/:id', (c) => {
   const id = Number(c.req.param('id'));
   const e = get('SELECT * FROM events WHERE id = ? AND tenant_id = ?', id, u.tenantId);
   if (!e) return c.json({ error: 'Not found' }, 404);
+  // An event that already posted a money entry cannot be deleted; correct it instead.
+  const linked = get("SELECT id FROM transactions WHERE tenant_id = ? AND ref_type = 'event' AND ref_id = ?", u.tenantId, id);
+  if (linked) return c.json({ error: 'This entry has a money record. Reverse the money entry from Accounts instead of deleting the entry.' }, 400);
   run("DELETE FROM events WHERE id = ? AND tenant_id = ?", id, u.tenantId);
   audit(u.tenantId, u.sub, 'delete', 'event', id, { type: e.type });
   return c.json({ ok: true });

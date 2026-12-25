@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { all, get, run, tx } from '../db.js';
 import { issueToken, hashPassword, checkPassword, requireAuth, canSeeMoney } from '../auth.js';
-import { nowIso, audit, dhakaDate, num } from '../util.js';
+import { nowIso, audit, dhakaDate, num, validPhoneOrEmpty } from '../util.js';
 
 const auth = new Hono();
 
@@ -39,6 +39,7 @@ auth.post('/auth/register', async (c) => {
   if (!orgName || !email || password.length < 6) {
     return c.json({ error: 'Farm organisation name, email and a password of at least 6 characters are required' }, 400);
   }
+  if (!validPhoneOrEmpty(phone)) return c.json({ error: 'Phone must be a valid Bangladeshi mobile number (e.g. 01712345678)' }, 400);
   if (get('SELECT id FROM users WHERE email = ?', email)) return c.json({ error: 'Email already registered' }, 409);
   const now = nowIso();
   const trialEnds = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -126,6 +127,7 @@ secured.post('/users', async (c) => {
   const email = String(b.email || '').trim().toLowerCase();
   if (!b.name || !email || String(b.password || '').length < 6) return c.json({ error: 'Name, email and password (6+ characters) are required' }, 400);
   if (get('SELECT id FROM users WHERE email = ?', email)) return c.json({ error: 'Email already used' }, 409);
+  if (!validPhoneOrEmpty(b.phone)) return c.json({ error: 'Phone must be a valid Bangladeshi mobile number (e.g. 01712345678)' }, 400);
   const limit = num(get("SELECT value FROM settings WHERE tenant_id = ? AND key = 'plan_users'", u.tenantId)?.value, 5);
   const count = get('SELECT COUNT(*) AS n FROM users WHERE tenant_id = ? AND active = 1', u.tenantId).n;
   if (count >= limit) return c.json({ error: `Plan user limit reached (${limit}). Upgrade the plan to add more users.` }, 403);
@@ -146,6 +148,7 @@ secured.patch('/users/:id', async (c) => {
   if (!target) return c.json({ error: 'User not found' }, 404);
   if (u.role !== 'owner' && u.sub !== id) return c.json({ error: 'Not allowed' }, 403);
   const b = await c.req.json();
+  if (!validPhoneOrEmpty(b.phone)) return c.json({ error: 'Phone must be a valid Bangladeshi mobile number (e.g. 01712345678)' }, 400);
   const fields = [];
   const vals = [];
   if (u.role === 'owner') {

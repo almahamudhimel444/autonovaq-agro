@@ -24,6 +24,13 @@ AutoNovaQ Agro is a multi-tenant farm management SaaS for Bangladesh: farms → 
 10. Expired or suspended tenants are read-only on writes; GET and CSV export stay open.
 11. Bangla mode: Bangla strings, Bangla digits, ৳. English mode: English strings, BDT. No mixed system strings. User-typed text stays as typed.
 12. Use lakh/crore grouping for numbers (see `groupIndian` in `apps/web/lib/i18n.js`).
+13. Reject negative money, quantity and rate values on the server (`firstNegative`/`firstNonNumeric`) and in the UI (`lib/validate.js`, `min="0"`). Never save a negative number.
+14. Pending approvals never touch the ledger. Approve posts once (guarded by `ref_type='approval'` + `ref_id`); reject posts nothing.
+15. Stock purchase is type `stock_purchase` (stock up, cash down, not an expense). Usage is the expense at qty × average purchase cost; average = total purchase cost ÷ total purchased quantity.
+16. Party balance sign: positive = party owes us; negative = we owe (dadon and loans). Receivables come from `receivablesSummary()` only.
+17. Every default date uses `dhakaToday()` (web) or `dhakaDate()` (API). Never use `new Date().toISOString().slice(0,10)` for form defaults.
+18. Every enum needs both a Bangla and an English label in `lib/i18n.js`. Audit details render through `lib/audit.js`, never as raw JSON.
+19. Every data page shows the `Loading` component until data arrives. Save toasts use `t('saved')`.
 
 ## Where to change things
 - New table/column: `apps/api/src/schema.sql` (then re-run `npm run seed` on a fresh DB if needed).
@@ -38,6 +45,7 @@ AutoNovaQ Agro is a multi-tenant farm management SaaS for Bangladesh: farms → 
 ## Checks before you commit
 ```bash
 npm run seed                       # only on a fresh local DB
+npm run migrate -w apps/api        # recompute stock average cost / fix old rows (idempotent)
 NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 npm run build
 ```
 Then start API and web and smoke-test the changed endpoint with curl.

@@ -3,27 +3,30 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
-import { useT } from '@/lib/i18n';
-import { PageHead, Modal, Field, Badge, Empty, useToast } from '@/components/ui';
+import { useT, dhakaToday } from '@/lib/i18n';
+import { PageHead, Modal, Field, Badge, Empty, Loading, useToast } from '@/components/ui';
+import { checkNonNegative } from '@/lib/validate';
 
 export const BATCH_KINDS = ['crop', 'poultry', 'fish', 'hatchery', 'livestock', 'bee', 'silk'];
 const SEASONS = ['rabi', 'kharif-1', 'kharif-2'];
+const BATCH_NUM_FIELDS = [['opening_count', 'openingCount'], ['opening_weight_kg', 'openingWeight'], ['opening_value', 'openingValue']];
 
 export default function BatchesPage() {
-  const { t, lang, money, fmt, date } = useT();
+  const { t, money, fmt, date } = useT();
   const toast = useToast();
-  const [batches, setBatches] = useState([]);
+  const [batches, setBatches] = useState(null);
   const [farms, setFarms] = useState([]);
   const [locs, setLocs] = useState([]);
   const [filter, setFilter] = useState({ kind: '', status: '' });
+  const [q, setQ] = useState('');
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState(null);
 
   function load() {
-    const q = new URLSearchParams();
-    if (filter.kind) q.set('kind', filter.kind);
-    if (filter.status) q.set('status', filter.status);
-    api(`/batches?${q}`).then(setBatches).catch((e) => toast(e.message, true));
+    const p = new URLSearchParams();
+    if (filter.kind) p.set('kind', filter.kind);
+    if (filter.status) p.set('status', filter.status);
+    api(`/batches?${p}`).then(setBatches).catch((e) => { toast(e.message, true); setBatches([]); });
   }
   useEffect(() => { load(); }, [filter]);
   useEffect(() => {
@@ -32,17 +35,24 @@ export default function BatchesPage() {
   }, []);
 
   function openNew() {
-    setForm({ name: '', kind: 'poultry', commodity: '', category: '', season: '', farm_id: farms[0]?.id || '', location_id: '', start_date: new Date().toISOString().slice(0, 10), expected_end: '', opening_count: '', opening_weight_kg: '', opening_value: '', notes: '', status: 'active' });
+    setForm({ name: '', kind: 'poultry', commodity: '', category: '', season: '', farm_id: farms[0]?.id || '', location_id: '', start_date: dhakaToday(), expected_end: '', opening_count: '', opening_weight_kg: '', opening_value: '', notes: '', status: 'active' });
     setModal(true);
   }
 
   async function save() {
     if (!form.name || !form.farm_id) { toast(t('batchName') + ' ⚠', true); return; }
+    const err = checkNonNegative(form, BATCH_NUM_FIELDS, t);
+    if (err) { toast(err, true); return; }
     try {
       await api('/batches', { method: 'POST', body: { ...form, location_id: form.location_id || null } });
-      toast(t('save')); setModal(false); load();
+      const hidden = (filter.kind && form.kind !== filter.kind) || (filter.status && form.status !== filter.status);
+      toast(hidden ? `${t('saved')} — ${t('savedFiltered')}` : t('saved'));
+      setModal(false); load();
     } catch (e) { toast(e.message, true); }
   }
+
+  const needle = q.trim().toLowerCase();
+  const shown = (batches || []).filter((b) => !needle || [b.name, b.commodity, b.farm_name, b.location_name].some((v) => String(v || '').toLowerCase().includes(needle)));
 
   return (
     <>
@@ -52,6 +62,10 @@ export default function BatchesPage() {
       />
       {!farms.length && <div className="alert info">{t('farms')} → <Link href="/app/farms">{t('farm')}</Link></div>}
       <div className="filters">
+        <div className="search-box">
+          <span>🔍</span>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('searchPlaceholder')} aria-label={t('search')} />
+        </div>
         <Field label={t('kind')}>
           <select value={filter.kind} onChange={(e) => setFilter({ ...filter, kind: e.target.value })}>
             <option value="">{t('all')}</option>
@@ -66,14 +80,14 @@ export default function BatchesPage() {
         </Field>
       </div>
 
-      {!batches.length ? <div className="card"><Empty text={t('noData')} /></div> : (
+      {!batches ? <div className="card"><Loading text={t('loading')} /></div> : !shown.length ? <div className="card"><Empty text={t('noData')} /></div> : (
         <div className="grid g2">
-          {batches.map((b) => (
+          {shown.map((b) => (
             <div className="card" key={b.id}>
               <div className="card-head">
                 <div>
                   <h3><Link href={`/app/batches/${b.id}`}>{b.name}</Link></h3>
-                  <div className="muted small">{t(b.kind)} · {b.commodity || '—'} · {b.farm_name}{b.location_name ? ` · ${b.location_name}` : ''}</div>
+                  <div className="muted small">{t(b.kind)} · {b.commodity || t(b.kind)} · {b.farm_name}{b.location_name ? ` · ${b.location_name}` : ''}</div>
                 </div>
                 <div className="row">
                   {b.alertCount > 0 && <Badge status="low">⚠ {fmt(b.alertCount)}</Badge>}
@@ -119,23 +133,23 @@ export default function BatchesPage() {
                 {locs.filter((l) => String(l.farm_id) === String(form.farm_id)).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </Field>
-            <Field label={t('commodity')}><input value={form.commodity} onChange={(e) => setForm({ ...form, commodity: e.target.value })} placeholder={lang === 'bn' ? 'যেমন: ধান, মুরগি, রুই, গরু' : 'e.g. rice, broiler, rui, cow'} /></Field>
-            <Field label={t('category')}><input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder={lang === 'bn' ? 'যেমন: broiler, dairy, carp' : 'e.g. broiler, dairy, carp'} /></Field>
+            <Field label={t('commodity')}><input value={form.commodity} onChange={(e) => setForm({ ...form, commodity: e.target.value })} /></Field>
+            <Field label={t('category')}><input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></Field>
             {form.kind === 'crop' && (
               <Field label={t('season')}>
                 <select value={form.season} onChange={(e) => setForm({ ...form, season: e.target.value })}>
                   <option value="">—</option>
-                  {SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {SEASONS.map((s) => <option key={s} value={s}>{t(s)}</option>)}
                 </select>
               </Field>
             )}
             <Field label={t('startDate')}><input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} /></Field>
             <Field label={t('expectedEnd')}><input type="date" value={form.expected_end} onChange={(e) => setForm({ ...form, expected_end: e.target.value })} /></Field>
-            <Field label={t('openingCount')} hint={lang === 'bn' ? 'মুরগি, মাছ, গরুর সংখ্যা' : 'Number of birds, fish or animals'}>
-              <input type="number" value={form.opening_count} onChange={(e) => setForm({ ...form, opening_count: e.target.value })} />
+            <Field label={t('openingCount')}>
+              <input type="number" min="0" step="any" value={form.opening_count} onChange={(e) => setForm({ ...form, opening_count: e.target.value })} />
             </Field>
-            <Field label={t('openingWeight')}><input type="number" value={form.opening_weight_kg} onChange={(e) => setForm({ ...form, opening_weight_kg: e.target.value })} /></Field>
-            <Field label={t('openingValue')} hint={lang === 'bn' ? 'পোনা, বাচ্চা বা গরুর কেনা দাম' : 'Purchase cost of chicks, fry or animals'}><input type="number" value={form.opening_value} onChange={(e) => setForm({ ...form, opening_value: e.target.value })} /></Field>
+            <Field label={t('openingWeight')}><input type="number" min="0" step="any" value={form.opening_weight_kg} onChange={(e) => setForm({ ...form, opening_weight_kg: e.target.value })} /></Field>
+            <Field label={t('openingValue')}><input type="number" min="0" step="any" value={form.opening_value} onChange={(e) => setForm({ ...form, opening_value: e.target.value })} /></Field>
             <Field label={t('notes')}><input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
           </div>
         </Modal>

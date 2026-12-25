@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, getUser } from '@/lib/api';
 import { useT } from '@/lib/i18n';
-import { PageHead, Stat, Badge, Empty, useToast } from '@/components/ui';
+import { PageHead, Stat, Badge, Empty, Loading, useToast } from '@/components/ui';
 import { alertText } from '@/lib/alerts';
+
+const ACCOUNTS = ['cash', 'bkash', 'bank', 'nagad', 'rocket'];
 
 export default function DashboardPage() {
   const { t, lang, money, fmt, date } = useT();
@@ -17,27 +19,45 @@ export default function DashboardPage() {
   useEffect(() => { load(); setMe(getUser()); }, []);
 
   async function complete(id) {
-    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status: 'done' } }); toast(t('complete')); load(); } catch (e) { toast(e.message, true); }
+    try { await api(`/tasks/${id}`, { method: 'PATCH', body: { status: 'done' } }); toast(t('saved')); load(); } catch (e) { toast(e.message, true); }
   }
 
-  if (!d) return <div className="empty">{t('loading')}</div>;
+  if (!d) return <Loading text={t('loading')} />;
   const cash = d.balances ? Object.values(d.balances).reduce((a, b) => a + Number(b || 0), 0) : null;
+  const negAccounts = (d.negativeAccounts || []).filter((a) => d.balances && Number(d.balances[a]) < 0);
   return (
     <>
       <PageHead
         title={t('dashboard')}
-        subtitle={`${date(d.today)} · ${t('cashPosition')}: ${d.balances ? money(cash) : t('moneyHidden')}`}
+        subtitle={`${date(d.today)} · ${t('cashPosition')} (${t('cashPositionParts')}): ${d.balances ? money(cash) : t('moneyHidden')}`}
         actions={<>
           <Link href="/app/batches" className="btn small primary">＋ {t('addEvent')}</Link>
           <Link href="/app/sales" className="btn small">{t('addSale')}</Link>
           <Link href="/app/accounts" className="btn small">{t('addExpense')}</Link>
         </>}
       />
+      {negAccounts.length > 0 && (
+        <div className="alert high">
+          <span>🔴</span>
+          <div>
+            <b>{t('negativeAccountsWarn')}</b>{' '}
+            {negAccounts.map((a) => `${t(a)}: ${money(d.balances[a])}`).join(' · ')}
+            {' · '}<Link href="/app/accounts">{t('accounts')}</Link>
+          </div>
+        </div>
+      )}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <Stat label={t('kpiBatches')} value={fmt(d.activeBatches)} sub={`${t('kpiFarms')}: ${fmt(d.farms)} · ${t('closedBatch')}: ${fmt(d.closedBatches)}`} />
-        <Stat label={t('kpiTasks')} value={fmt(d.todayTasks.length)} sub={`${t('overdue')}: ${fmt(d.todayTasks.filter((x) => x.due_date < d.today).length)}`} tone={d.todayTasks.length ? 'warn' : ''} />
+        <Stat label={t('kpiTasks')} value={fmt(d.todayTasks.length)} sub={`${t('overdue')}: ${fmt(d.overdueCount || 0)} · ${t('plannedTab')}: ${fmt(d.plannedTasks || 0)}`} tone={d.todayTasks.length || d.overdueCount ? 'warn' : ''} />
         <Stat label={t('kpiAlerts')} value={fmt(d.alerts.length)} sub={`${t('low')} ${t('inventory')}: ${fmt(d.lowStock)}`} tone={d.alerts.length ? 'bad' : 'good'} />
-        {d.balances && <Stat label={t('cashPosition')} value={money(cash)} sub={`${t('cash')}: ${money(d.balances.cash)} · ${t('bkash')}: ${money(d.balances.bkash)}`} />}
+        {d.balances && (
+          <Stat
+            label={`${t('cashPosition')} (${t('cashPositionParts')})`}
+            value={money(cash)}
+            tone={negAccounts.length ? 'bad' : ''}
+            sub={ACCOUNTS.map((a) => `${t(a)}: ${money(d.balances[a])}`).join(' · ')}
+          />
+        )}
       </div>
       {d.balances && (
         <div className="grid g4" style={{ marginBottom: 16 }}>
@@ -58,11 +78,14 @@ export default function DashboardPage() {
             <div key={k.id} className="row between" style={{ padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
               <div>
                 <b>{k.title}</b>
-                <div className="muted small">{t(k.type) || k.type}{k.batch_name ? ` · ${k.batch_name}` : ''} · <span className={k.due_date < d.today ? 'badge b-red' : ''}>{date(k.due_date)}</span></div>
+                <div className="muted small">{t(k.type)}{k.batch_name ? ` · ${k.batch_name}` : ''} · {date(k.due_date)}</div>
               </div>
               <button className="btn small approve" onClick={() => complete(k.id)}>{t('markDone')}</button>
             </div>
           ))}
+          {(d.overdueCount || 0) > 0 && (
+            <div className="muted small" style={{ marginTop: 8 }}>{t('overdue')}: {fmt(d.overdueCount)} → <Link href="/app/today">{t('today')}</Link></div>
+          )}
         </div>
 
         <div className="card">
