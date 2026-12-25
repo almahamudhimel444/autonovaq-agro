@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { api, setSession } from '@/lib/api';
+import { api, setSession, getToken, getUser, getSavedLogin, saveLogin, clearSavedLogin } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 
 export default function LoginPage() {
@@ -13,21 +13,50 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [floatMsg, setFloatMsg] = useState('');
 
-  async function submit(e) {
-    e.preventDefault();
+  useEffect(() => {
+    // Already signed in on this device: go straight to the app.
+    if (getToken()) {
+      const u = getUser();
+      router.replace(u?.role === 'superadmin' ? '/superadmin' : '/app');
+      return;
+    }
+    // Saved login on this device: fill it and sign in automatically.
+    const saved = getSavedLogin();
+    if (saved && saved.email && saved.password) {
+      setEmail(saved.email);
+      setPassword(saved.password);
+      doLogin(saved.email, saved.password, true);
+    }
+  }, []);
+
+  async function doLogin(em, pw, auto) {
     setErr('');
     setBusy(true);
     try {
-      const res = await api('/auth/login', { method: 'POST', body: { email, password } });
+      const res = await api('/auth/login', { method: 'POST', body: { email: em, password: pw } });
       setSession(res.token, res.user);
+      saveLogin(em, pw);
       if (res.user.role === 'superadmin') router.replace('/superadmin');
       else router.replace('/app');
     } catch (e2) {
+      // Saved login no longer works: keep the form filled and show the error.
       setErr(e2.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    await doLogin(email, password, false);
+  }
+
+  function forget() {
+    clearSavedLogin();
+    setPassword('');
+    setFloatMsg(lang === 'bn' ? 'সেভ করা লগইন মুছে ফেলা হয়েছে' : 'Saved login cleared');
   }
 
   return (
@@ -43,17 +72,23 @@ export default function LoginPage() {
         <h1>{t('authLoginTitle')}</h1>
         <p className="sub">{t('authLoginSub')}</p>
         {err && <div className="err-box" style={{ marginBottom: 12 }}>{err}</div>}
+        {floatMsg && <div className="err-box" style={{ marginBottom: 12 }}>{floatMsg}</div>}
         <form onSubmit={submit}>
           <label className="field">
             <span>{t('email')}</span>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@autonovaq.com" required autoFocus />
+            <input type="email" name="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@autonovaq.com" required autoFocus />
           </label>
           <label className="field">
             <span>{t('password')}</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
+            <input type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
           </label>
           <button className="btn primary" type="submit" disabled={busy}>{busy ? t('loading') : t('signIn')}</button>
         </form>
+        <div className="auth-foot" style={{ marginTop: 10 }}>
+          <button type="button" className="btn" onClick={forget} style={{ padding: '4px 10px', fontSize: 12 }}>
+            {lang === 'bn' ? 'সেভ করা লগইন মুছুন' : 'Clear saved login'}
+          </button>
+        </div>
         <div className="demo-box">
           <b>{t('demoAccounts')}</b>
           <div><span>{t('owner')}</span><code>admin@autonovaq.com / admin123</code></div>

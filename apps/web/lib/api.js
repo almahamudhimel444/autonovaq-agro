@@ -22,6 +22,20 @@ export function clearSession() {
   localStorage.removeItem('agro_user');
 }
 
+// Remember the last login on this device so the user does not type it again.
+export function saveLogin(email, password) {
+  try { localStorage.setItem('agro_saved_login', JSON.stringify({ email, password })); } catch {}
+}
+
+export function getSavedLogin() {
+  if (typeof window === 'undefined') return null;
+  try { return JSON.parse(localStorage.getItem('agro_saved_login') || 'null'); } catch { return null; }
+}
+
+export function clearSavedLogin() {
+  localStorage.removeItem('agro_saved_login');
+}
+
 export async function api(path, opts = {}) {
   const token = getToken();
   const headers = { ...(opts.headers || {}) };
